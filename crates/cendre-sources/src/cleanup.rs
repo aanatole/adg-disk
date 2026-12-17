@@ -94,6 +94,19 @@ impl CleanupActionId {
             _ => None,
         }
     }
+
+    /// Actions système sans chemin libre autorisées dans le helper root (`cendre-helper`).
+    pub fn allowed_in_root_helper(self) -> bool {
+        matches!(
+            self,
+            Self::PaccacheKeep2
+                | Self::JournalVacuum
+                | Self::CoredumpClean
+                | Self::DockerPrune
+                | Self::PacmanOrphansRemove
+                | Self::SnapperDeleteOld
+        )
+    }
 }
 
 /// Description statique d'une entrée du catalogue de nettoyage.
@@ -204,36 +217,110 @@ impl ActionLog {
 
 /// Vérifie qu'un chemin n'est pas protégé contre la suppression directe.
 ///
-/// Interdit formellement : `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/var/lib/pacman`,
-/// les fichiers possédés par un paquet pacman, et les fichiers individuels dans
-/// `/.snapshots` ou `/timeshift-btrfs`.
+/// Refuse systématiquement :
+/// - tout chemin relatif ou contenant `.` / `..`
+/// - `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/bin`, `/sbin`, `/lib`, `/lib64`,
+///   `/proc`, `/sys`, `/dev`, `/run`, `/var/lib`, `/.snapshots`, `/timeshift-btrfs`
+/// - `/home` et le dossier d'un autre utilisateur (ou tout `/home` en tant que root)
+/// - tout chemin dont un ancêtre (après résolution du parent sans suivre le dernier composant)
+///   pointe vers une zone protégée ou appartient à un paquet pacman.
 pub fn is_protected_path(path: &Path, pacman: &PacmanDb) -> bool {
-    let norm = path;
-    let s = norm.to_string_lossy();
+    use std::path::Component;
+
+    if !path.is_absolute() {
+        return true;
+    }
+
+    for comp in path.components() {
+        if matches!(comp, Component::ParentDir | Component::CurDir) {
+            return true;
+        }
+    }
+
+    if is_protected_lexical(path, pacman) {
+        return true;
+    }
+
+    // Résoudre le parent existant le plus proche sans jamais canonicaliser le dernier composant.
+    if let Some(parent) = path.parent() {
+        let mut suffix_parts: Vec<&std::ffi::OsStr> = Vec::new();
+        if let Some(name) = path.file_name() {
+            suffix_parts.push(name);
+        }
+        let mut cur = Some(parent);
+        while let Some(anc) = cur {
+            if fs::symlink_metadata(anc).is_ok() {
+                let Ok(canon_anc) = fs::canonicalize(anc) else {
+                    return true;
+                };
+                let mut resolved = canon_anc;
+                for part in suffix_parts.iter().rev() {
+                    resolved.push(part);
+                }
+                if is_protected_lexical(&resolved, pacman) {
+                    return true;
+                }
+                break;
+            }
+            if let Some(name) = anc.file_name() {
+                suffix_parts.push(name);
+            }
+            cur = anc.parent();
+        }
+    }
+
+    false
+}
+
+fn is_protected_lexical(path: &Path, pacman: &PacmanDb) -> bool {
+    if path == Path::new("/") {
+        return true;
+    }
+
     let protected_prefixes = [
         "/usr",
         "/etc",
         "/opt",
         "/boot",
-        "/var/lib/pacman",
+        "/root",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/proc",
+        "/sys",
+        "/dev",
+        "/run",
+        "/var/lib",
         "/.snapshots",
         "/timeshift-btrfs",
     ];
-    if norm == Path::new("/") {
-        return true;
-    }
     for prefix in protected_prefixes {
-        if norm == Path::new(prefix) || norm.starts_with(prefix) {
+        let p = Path::new(prefix);
+        if path == p || path.starts_with(prefix) {
             return true;
         }
     }
-    if s.starts_with("/proc") || s.starts_with("/sys") || s.starts_with("/dev") {
+
+    // Protéger /home lui-même, les dossiers des autres utilisateurs, et tout /home en root.
+    if path == Path::new("/home") {
         return true;
     }
-    if pacman.owner_of(norm).is_some() {
-        return true;
+    if path.starts_with("/home") {
+        let is_root = unsafe { libc::geteuid() } == 0;
+        if is_root {
+            return true;
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            if !home.starts_with("/home") || !path.starts_with(&home) || path == home {
+                return true;
+            }
+        } else {
+            return true;
+        }
     }
-    false
+
+    pacman.owner_of(path).is_some()
 }
 
 /// Vérifie si l'un des processus donnés tourne actuellement via `/proc/*/comm`.
@@ -259,12 +346,35 @@ pub fn is_process_running(names: &[&str]) -> bool {
     false
 }
 
-/// Déplace un fichier ou dossier vers la corbeille XDG FreeDesktop (`files/` + `info/*.trashinfo`).
+/// Déplace un fichier, lien symbolique ou dossier vers la corbeille XDG FreeDesktop (`files/` + `info/*.trashinfo`).
+///
+/// Ne canonicalise jamais le dernier composant : un lien symbolique est mis à la corbeille en tant que lien,
+/// sans toucher à sa cible.
 pub fn move_to_xdg_trash(path: &Path, trash_dir_override: Option<&Path>) -> Result<PathBuf> {
-    if !path.exists() {
-        bail!("chemin inexistant : {}", path.display());
+    use std::path::Component;
+
+    if !path.is_absolute() {
+        bail!("chemin relatif refusé : {}", path.display());
     }
-    let abs_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        bail!("composant . ou .. refusé : {}", path.display());
+    }
+
+    let meta = fs::symlink_metadata(path)
+        .with_context(|| format!("chemin inexistant : {}", path.display()))?;
+
+    // Résoudre uniquement le parent sans suivre le dernier composant.
+    let parent = path
+        .parent()
+        .context("racine impossible à mettre à la corbeille")?;
+    let file_name = path.file_name().context("nom de fichier manquant")?;
+    let canon_parent = fs::canonicalize(parent)
+        .with_context(|| format!("parent inaccessible : {}", parent.display()))?;
+    let abs_path = canon_parent.join(file_name);
+
     let trash_root = match trash_dir_override {
         Some(dir) => dir.to_path_buf(),
         None => {
@@ -289,6 +399,7 @@ pub fn move_to_xdg_trash(path: &Path, trash_dir_override: Option<&Path>) -> Resu
     let mut candidate_name = base_name.clone();
     let mut counter = 1u32;
     while files_dir.join(&candidate_name).exists()
+        || fs::symlink_metadata(files_dir.join(&candidate_name)).is_ok()
         || info_dir
             .join(format!("{candidate_name}.trashinfo"))
             .exists()
@@ -309,7 +420,11 @@ pub fn move_to_xdg_trash(path: &Path, trash_dir_override: Option<&Path>) -> Resu
 
     if fs::rename(&abs_path, &dest_file).is_err() {
         // Repli si changement de système de fichiers (EXDEV).
-        if abs_path.is_dir() {
+        if meta.file_type().is_symlink() {
+            let target = fs::read_link(&abs_path)?;
+            std::os::unix::fs::symlink(target, &dest_file)?;
+            fs::remove_file(&abs_path)?;
+        } else if meta.is_dir() {
             copy_dir_recursive(&abs_path, &dest_file)?;
             fs::remove_dir_all(&abs_path)?;
         } else {
@@ -1008,9 +1123,15 @@ mod tests {
             "%NAME%\nbash\n%VERSION%\n5.2-1\n",
         )
         .unwrap();
+        let pkg_file = tmp.path().join("owned_by_pkg");
+        fs::write(&pkg_file, b"bin").unwrap();
+        let rel_pkg = pkg_file
+            .to_string_lossy()
+            .trim_start_matches('/')
+            .to_string();
         fs::write(
             pacman_dir.join("bash-5.2-1/files"),
-            "%FILES%\nhome/user/owned_by_pkg\n",
+            format!("%FILES%\n{rel_pkg}\n"),
         )
         .unwrap();
         let db = PacmanDb::load_from(&pacman_dir);
@@ -1019,12 +1140,32 @@ mod tests {
         assert!(is_protected_path(Path::new("/usr/bin/ls"), &db));
         assert!(is_protected_path(Path::new("/etc/fstab"), &db));
         assert!(is_protected_path(Path::new("/boot/vmlinuz-linux"), &db));
+        assert!(is_protected_path(Path::new("/root/.bashrc"), &db));
+        assert!(is_protected_path(Path::new("/var/lib/pacman/local"), &db));
         assert!(is_protected_path(
             Path::new("/.snapshots/1/snapshot/etc"),
             &db
         ));
-        assert!(is_protected_path(Path::new("/home/user/owned_by_pkg"), &db));
-        assert!(!is_protected_path(Path::new("/home/user/.cache/mesa"), &db));
+        // Contournement via .. et chemins relatifs
+        assert!(is_protected_path(
+            Path::new("/home/x/../../etc/shadow"),
+            &db
+        ));
+        assert!(is_protected_path(Path::new("relative/path"), &db));
+        assert!(is_protected_path(
+            Path::new("/home/autre_utilisateur/secret"),
+            &db
+        ));
+        // Ancêtre lien symbolique pointant vers /etc
+        let sym_etc = tmp.path().join("sym_etc");
+        std::os::unix::fs::symlink("/etc", &sym_etc).unwrap();
+        assert!(is_protected_path(&sym_etc.join("shadow"), &db));
+        // Fichier possédé par un paquet pacman
+        assert!(is_protected_path(&pkg_file, &db));
+        // Chemin légitime sous /tmp autorisé
+        let ok_cache = tmp.path().join("user_cache/mesa");
+        fs::create_dir_all(&ok_cache).unwrap();
+        assert!(!is_protected_path(&ok_cache, &db));
     }
 
     #[test]
@@ -1040,6 +1181,33 @@ mod tests {
         let info = fs::read_to_string(trash.join("info/old cache.bin.trashinfo")).unwrap();
         assert!(info.contains("[Trash Info]"));
         assert!(info.contains("%20"));
+    }
+
+    #[test]
+    fn xdg_trash_moves_symlink_without_touching_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let trash = tmp.path().join("Trash");
+        let project_dir = tmp.path().join("braise_project");
+        fs::create_dir_all(&project_dir).unwrap();
+        let target_file = project_dir.join("Cargo.toml");
+        fs::write(&target_file, b"[package]\nname = \"braise\"\n").unwrap();
+
+        let symlink_in_cache = tmp.path().join("cache_link");
+        std::os::unix::fs::symlink(&target_file, &symlink_in_cache).unwrap();
+
+        let dest = move_to_xdg_trash(&symlink_in_cache, Some(&trash)).unwrap();
+        assert!(
+            fs::symlink_metadata(&symlink_in_cache).is_err(),
+            "le lien doit avoir été déplacé"
+        );
+        assert!(
+            fs::symlink_metadata(&dest)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "l'objet dans la corbeille doit être le lien symbolique"
+        );
+        assert!(target_file.exists(), "la cible du lien doit rester intacte");
     }
 
     #[test]

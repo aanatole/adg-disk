@@ -25,12 +25,12 @@ struct Args {
     #[arg(long)]
     session: bool,
 
-    /// Active la surveillance fanotify du système de fichiers
-    #[arg(long)]
+    /// Active la surveillance fanotify du système de fichiers (ou via CENDRE_FANOTIFY=1)
+    #[arg(long, env = "CENDRE_FANOTIFY", default_value_t = false)]
     fanotify_daemon: bool,
 
-    /// Racine du système de fichiers à surveiller avec fanotify
-    #[arg(long, default_value = "/")]
+    /// Racine du système de fichiers à surveiller avec fanotify (ou via CENDRE_WATCH_PATH)
+    #[arg(long, env = "CENDRE_WATCH_PATH", default_value = "/")]
     watch_path: PathBuf,
 }
 
@@ -44,7 +44,10 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
-    let fanotify_log = Arc::new(Mutex::new(FanotifyEventLog::default()));
+    let fanotify_log = Arc::new(Mutex::new(FanotifyEventLog {
+        enabled: args.fanotify_daemon,
+        ..Default::default()
+    }));
     let stop_flag = Arc::new(AtomicBool::new(false));
 
     if args.fanotify_daemon {
@@ -76,9 +79,10 @@ async fn main() -> Result<()> {
         .await?;
 
     tracing::info!(
-        "cendre-helper prêt sur {} ({})",
+        "cendre-helper prêt sur {} ({}, fanotify={})",
         OBJECT_PATH,
-        if args.session { "session" } else { "system" }
+        if args.session { "session" } else { "system" },
+        args.fanotify_daemon
     );
     tokio::signal::ctrl_c().await?;
     stop_flag.store(true, Ordering::Relaxed);

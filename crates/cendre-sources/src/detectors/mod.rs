@@ -88,17 +88,49 @@ pub trait CommandRunner: Send + Sync {
     fn run(&self, program: &str, args: &[&str]) -> Option<CommandOutput>;
 }
 
-/// Implémentation système réelle via `std::process::Command`.
+/// Implémentation système réelle via `std::process::Command` avec délai maximal de 5 s.
 #[derive(Debug, Default)]
 pub struct SystemCommandRunner;
 
 impl CommandRunner for SystemCommandRunner {
     fn run(&self, program: &str, args: &[&str]) -> Option<CommandOutput> {
-        let out = Command::new(program).args(args).output().ok()?;
+        use std::io::Read;
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        let mut child = Command::new(program)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .ok()?;
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            match child.try_wait().ok()? {
+                Some(s) => break s,
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                None => std::thread::sleep(Duration::from_millis(25)),
+            }
+        };
+
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        if let Some(mut out) = child.stdout.take() {
+            let _ = out.read_to_string(&mut stdout);
+        }
+        if let Some(mut err) = child.stderr.take() {
+            let _ = err.read_to_string(&mut stderr);
+        }
+
         Some(CommandOutput {
-            status_code: out.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            status_code: status.code().unwrap_or(-1),
+            stdout,
+            stderr,
         })
     }
 }

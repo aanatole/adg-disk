@@ -1,8 +1,9 @@
 //! Scanner disque parallèle (`statx` + `getdents64`, repli `jwalk`, `io_uring` expérimental).
 
 use std::collections::HashSet;
-use std::ffi::CStr;
+use std::ffi::{CStr, OsStr};
 use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -319,7 +320,7 @@ fn process_dir_statx(
         let st = match statx(fd.as_fd(), name_cstr, s_flags, s_mask) {
             Ok(s) => s,
             Err(err) => {
-                let child_path = dir_path.join(String::from_utf8_lossy(name_bytes).as_ref());
+                let child_path = dir_path.join(OsStr::from_bytes(name_bytes));
                 record_error(tree_mutex, child_path, err.to_string(), progress);
                 continue;
             }
@@ -382,8 +383,7 @@ fn commit_entries(
         batch_inodes += 1;
         let mut child_path_opt = None;
         if item.kind == FileKind::Directory {
-            let child_name = String::from_utf8_lossy(&item.name);
-            let child_path = dir_path.join(child_name.as_ref());
+            let child_path = dir_path.join(OsStr::from_bytes(&item.name));
             if options
                 .exclude_paths
                 .iter()
@@ -508,7 +508,7 @@ fn scan_jwalk(
                         if entry.file_type().is_dir() {
                             let dev = entry.metadata().ok().map(|m| {
                                 let d = m.dev();
-                                ((d >> 8) as u32, (d & 0xff) as u32)
+                                (libc::major(d) as u32, libc::minor(d) as u32)
                             });
                             return !mounts.should_skip_dir(&p, root_mount.as_ref(), one_fs, dev);
                         }
@@ -651,6 +651,7 @@ fn scan_io_uring(
         const BATCH: usize = 64;
         for chunk in names.chunks(BATCH) {
             let mut statx_bufs: Vec<libc::statx> = vec![unsafe { std::mem::zeroed() }; chunk.len()];
+            let mut pushed = 0usize;
             {
                 let mut sq = ring.submission();
                 for (i, name) in chunk.iter().enumerate() {
@@ -663,19 +664,24 @@ fn scan_io_uring(
                     .mask(statx_mask().bits())
                     .build()
                     .user_data(i as u64);
-                    unsafe {
-                        let _ = sq.push(&entry);
+                    if unsafe { sq.push(&entry) }.is_ok() {
+                        pushed += 1;
+                    } else {
+                        break;
                     }
                 }
             }
-            ring.submit_and_wait(chunk.len())?;
+            if pushed == 0 {
+                continue;
+            }
+            ring.submit_and_wait(pushed)?;
 
             let mut results = vec![-1i32; chunk.len()];
             for cqe in ring.completion() {
                 results[cqe.user_data() as usize] = cqe.result();
             }
 
-            for (i, name) in chunk.iter().enumerate() {
+            for (i, name) in chunk.iter().take(pushed).enumerate() {
                 if results[i] < 0 {
                     continue;
                 }
@@ -684,7 +690,7 @@ fn scan_io_uring(
                 let mut alloc = st.stx_blocks.saturating_mul(512);
                 let mut apparent = st.stx_size;
                 let name_bytes = name.as_bytes();
-                let child_path = dir_path.join(String::from_utf8_lossy(name_bytes).as_ref());
+                let child_path = dir_path.join(OsStr::from_bytes(name_bytes));
 
                 if kind == FileKind::Directory {
                     if options
@@ -812,5 +818,40 @@ mod tests {
             ratio <= 0.01,
             "écart avec du -xs trop grand : cendre={cendre_bytes} vs du={du_bytes}"
         );
+    }
+
+    #[test]
+    fn scans_non_utf8_directory_without_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let weird_name = OsStr::from_bytes(b"non_utf8_\xff\xfe");
+        let weird_dir = dir.path().join(weird_name);
+        std::fs::create_dir_all(&weird_dir).unwrap();
+        let weird_file = weird_dir.join(OsStr::from_bytes(b"data_\x80\x81.bin"));
+        {
+            let mut f = std::fs::File::create(&weird_file).unwrap();
+            f.write_all(&vec![7u8; 64 * 1024]).unwrap();
+        }
+
+        let du_out = std::process::Command::new("du")
+            .args(["-xs", "--block-size=1"])
+            .arg(dir.path())
+            .output()
+            .unwrap();
+        let du_bytes: u64 = String::from_utf8_lossy(&du_out.stdout)
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+
+        let tree = scan(&ScanOptions::new(dir.path().to_path_buf()), None).unwrap();
+        assert!(
+            tree.errors.is_empty(),
+            "aucune erreur attendue : {:?}",
+            tree.errors
+        );
+        let root_alloc = tree.get(NodeId::ROOT).unwrap().allocated_bytes;
+        assert_eq!(root_alloc, du_bytes);
+        assert!(tree.find_path(&weird_file).is_some());
     }
 }

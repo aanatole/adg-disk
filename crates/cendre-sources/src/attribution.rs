@@ -124,17 +124,31 @@ pub fn attribute_tree(
 
     let mut registry = OwnerRegistry::new();
     let n = tree.nodes.len();
-    let mut node_paths: Vec<PathBuf> = Vec::with_capacity(n);
+    // Stocker uniquement les chemins des répertoires pour garder une empreinte RAM réduite (M5),
+    // et réutiliser un unique buffer `scratch_path` pour les fichiers.
+    let mut dir_paths: HashMap<u32, PathBuf> = HashMap::new();
+    let mut scratch_path = PathBuf::new();
     let mut node_layers: Vec<OwnerLayer> = vec![OwnerLayer::Orphan; n];
+    let has_observed = !observed_creators.is_empty();
 
     for idx in 0..n {
         let id = NodeId(idx as u32);
         let node = tree.nodes[idx];
-        let path = if idx == 0 {
-            tree.root_path.clone()
+        let is_dir = node.kind == FileKind::Directory;
+        let path: &PathBuf = if idx == 0 {
+            dir_paths.insert(0, tree.root_path.clone());
+            dir_paths.get(&0).expect("racine insérée")
         } else {
-            let parent_path = &node_paths[node.parent as usize];
-            parent_path.join(tree.node_name(id))
+            let parent_path = dir_paths
+                .get(&node.parent)
+                .expect("répertoire parent déjà indexé");
+            scratch_path.clear();
+            scratch_path.push(parent_path);
+            scratch_path.push(tree.node_name_os(id));
+            if is_dir {
+                dir_paths.insert(idx as u32, scratch_path.clone());
+            }
+            &scratch_path
         };
 
         let (inherited_owner, inherited_layer, inherited_conf) = if idx == 0 {
@@ -152,9 +166,7 @@ pub fn attribute_tree(
         let mut direct: Option<(String, OwnerLayer, Confidence, bool)> = None;
 
         // Couche 1 : paquet pacman exact (fichiers & liens symboliques).
-        if node.kind != FileKind::Directory
-            && let Some(pkg) = pacman.owner_of(&path)
-        {
+        if !is_dir && let Some(pkg) = pacman.owner_of(path) {
             direct = Some((
                 pkg.name.clone(),
                 OwnerLayer::Pacman,
@@ -165,7 +177,7 @@ pub fn attribute_tree(
 
         // Couche 2 : source connue exacte.
         if direct.is_none()
-            && let Some(prog) = source_paths.get(&path)
+            && let Some(prog) = source_paths.get(path)
         {
             direct = Some((
                 prog.clone(),
@@ -177,8 +189,8 @@ pub fn attribute_tree(
 
         // Couche 3 : marqueur de projet sur un répertoire.
         if direct.is_none()
-            && node.kind == FileKind::Directory
-            && let Some(marker) = detect_project_marker(&path)
+            && is_dir
+            && let Some(marker) = detect_project_marker(path)
         {
             direct = Some((
                 marker.owner_label,
@@ -191,13 +203,14 @@ pub fn attribute_tree(
         // Couche 4 : chemin XDG.
         if direct.is_none()
             && inherited_layer == OwnerLayer::Orphan
-            && let Some(res) = xdg.resolve_path(&path)
+            && let Some(res) = xdg.resolve_path(path)
         {
             direct = Some((res.owner, OwnerLayer::Xdg, res.confidence, false));
         }
 
         // Couche 5 : créateur observé par fanotify.
         if direct.is_none()
+            && has_observed
             && let Some(creator) = observed_creators.get(path.to_string_lossy().as_ref())
         {
             direct = Some((
@@ -221,7 +234,6 @@ pub fn attribute_tree(
         tree.nodes[idx].owner_id = chosen_owner;
         tree.nodes[idx].confidence = chosen_conf;
         node_layers[idx] = chosen_layer;
-        node_paths.push(path);
     }
 
     // Agréger les octets propres (sans double-comptage des répertoires parents).
@@ -233,9 +245,8 @@ pub fn attribute_tree(
     let mut orphan_bytes = 0u64;
     let mut orphan_apparent_bytes = 0u64;
 
-    for idx in 0..n {
+    for (idx, &node) in tree.nodes.iter().enumerate() {
         let id = NodeId(idx as u32);
-        let node = tree.nodes[idx];
         let (child_alloc, child_app) = if node.kind == FileKind::Directory {
             tree.children(id).fold((0u64, 0u64), |(a, p), cid| {
                 let cn = tree.nodes[cid.0 as usize];
@@ -267,8 +278,12 @@ pub fn attribute_tree(
                 tree.nodes[node.parent as usize].owner_id
             };
             if parent_owner != node.owner_id && node.allocated_bytes > 0 {
+                let full_path = dir_paths
+                    .get(&(idx as u32))
+                    .cloned()
+                    .unwrap_or_else(|| tree.node_path(id));
                 paths_by_owner[oid].push((
-                    node_paths[idx].to_string_lossy().into_owned(),
+                    full_path.to_string_lossy().into_owned(),
                     node.allocated_bytes,
                 ));
             }

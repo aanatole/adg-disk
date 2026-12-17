@@ -1,16 +1,28 @@
-//! Sérialisation binaire (`postcard`) compressée `zstd` avec écriture atomique.
+//! Sérialisation binaire (`postcard`) compressée `zstd` avec en-tête versionné et `fsync`.
 
-use std::fs;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use cendre_core::ScanTree;
 use cendre_sources::{AttributionReport, PacmanDb};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const ZSTD_LEVEL: i32 = 3;
+const MAGIC: &[u8; 4] = b"CNDR";
+const FORMAT_VERSION: u32 = 1;
 
-fn save_compressed<T: Serialize>(value: &T, path: &Path) -> Result<()> {
+/// Créateur observé par fanotify (stocké dans `/var/lib/cendre/observed.zst`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservedCreator {
+    pub uid: u32,
+    pub owner: String,
+}
+
+fn save_compressed<T: Serialize>(value: &T, path: &Path, world_readable: bool) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("création répertoire {}", parent.display()))?;
@@ -18,22 +30,49 @@ fn save_compressed<T: Serialize>(value: &T, path: &Path) -> Result<()> {
     let encoded = postcard::to_stdvec(value).context("sérialisation postcard")?;
     let compressed =
         zstd::stream::encode_all(encoded.as_slice(), ZSTD_LEVEL).context("compression zstd")?;
+
     let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, compressed)
-        .with_context(|| format!("écriture temporaire {}", tmp_path.display()))?;
+    {
+        let mut f = File::create(&tmp_path)
+            .with_context(|| format!("écriture temporaire {}", tmp_path.display()))?;
+        f.write_all(MAGIC)?;
+        f.write_all(&FORMAT_VERSION.to_le_bytes())?;
+        f.write_all(&compressed)?;
+        f.sync_all()
+            .with_context(|| format!("fsync {}", tmp_path.display()))?;
+        if world_readable {
+            let _ = f.set_permissions(fs::Permissions::from_mode(0o644));
+        }
+    }
+
     fs::rename(&tmp_path, path)
         .with_context(|| format!("remplacement atomique {}", path.display()))?;
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
     Ok(())
 }
 
 fn load_compressed<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let raw = fs::read(path).with_context(|| format!("lecture {}", path.display()))?;
-    let decoded = zstd::stream::decode_all(raw.as_slice()).context("décompression zstd")?;
+    if raw.len() < 8 || &raw[0..4] != MAGIC {
+        bail!("en-tête Cendre invalide dans {}", path.display());
+    }
+    let version = u32::from_le_bytes(raw[4..8].try_into().expect("4 octets"));
+    if version != FORMAT_VERSION {
+        bail!(
+            "version de format non supportée ({version} != {FORMAT_VERSION}) dans {}",
+            path.display()
+        );
+    }
+    let decoded = zstd::stream::decode_all(&raw[8..]).context("décompression zstd")?;
     postcard::from_bytes(&decoded).context("désérialisation postcard")
 }
 
 pub fn save_snapshot(tree: &ScanTree, path: &Path) -> Result<()> {
-    save_compressed(tree, path)
+    save_compressed(tree, path, false)
 }
 
 pub fn load_snapshot(path: &Path) -> Result<ScanTree> {
@@ -41,7 +80,7 @@ pub fn load_snapshot(path: &Path) -> Result<ScanTree> {
 }
 
 pub fn save_attribution_cache(report: &AttributionReport, path: &Path) -> Result<()> {
-    save_compressed(report, path)
+    save_compressed(report, path, false)
 }
 
 pub fn load_attribution_cache(path: &Path) -> Result<AttributionReport> {
@@ -49,10 +88,21 @@ pub fn load_attribution_cache(path: &Path) -> Result<AttributionReport> {
 }
 
 pub fn save_pacman_cache(db: &PacmanDb, path: &Path) -> Result<()> {
-    save_compressed(db, path)
+    save_compressed(db, path, true)
 }
 
 pub fn load_pacman_cache(path: &Path) -> Result<PacmanDb> {
+    load_compressed(path)
+}
+
+pub fn save_observed_creators(
+    creators: &HashMap<String, ObservedCreator>,
+    path: &Path,
+) -> Result<()> {
+    save_compressed(creators, path, true)
+}
+
+pub fn load_observed_creators_file(path: &Path) -> Result<HashMap<String, ObservedCreator>> {
     load_compressed(path)
 }
 
@@ -88,5 +138,20 @@ mod tests {
             tree.get(NodeId::ROOT).unwrap().allocated_bytes
         );
         assert!(elapsed_ms < 300, "rechargement trop lent : {elapsed_ms} ms");
+    }
+
+    #[test]
+    fn rejects_invalid_header_or_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bad_magic = tmp.path().join("bad_magic.zst");
+        fs::write(&bad_magic, b"NOPE\x01\x00\x00\x00payload").unwrap();
+        assert!(load_snapshot(&bad_magic).is_err());
+
+        let bad_ver = tmp.path().join("bad_ver.zst");
+        let mut bytes = Vec::from(&b"CNDR"[..]);
+        bytes.extend_from_slice(&99u32.to_le_bytes());
+        bytes.extend_from_slice(b"payload");
+        fs::write(&bad_ver, bytes).unwrap();
+        assert!(load_snapshot(&bad_ver).is_err());
     }
 }

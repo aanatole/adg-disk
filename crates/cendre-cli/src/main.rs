@@ -11,8 +11,8 @@ use cendre_core::{
 };
 use cendre_helper::HelperClient;
 use cendre_index::{
-    HistoryStore, IndexPaths, load_attribution_cache, load_pacman_cache, save_attribution_cache,
-    save_pacman_cache, save_snapshot,
+    HistoryStore, IndexPaths, load_attribution_cache, load_observed_creators_for_uid,
+    load_pacman_db_smart, save_attribution_cache, save_pacman_cache, save_snapshot,
 };
 use cendre_sources::{
     ActionLog, CleanupRequest, DetectorContext, LiveIoMonitor, PacmanDb, SystemCommandRunner,
@@ -178,13 +178,8 @@ enum Commands {
     },
 }
 
-fn load_pacman_fast(paths: &IndexPaths) -> PacmanDb {
-    if paths.pacman_cache_path.exists()
-        && let Ok(db) = load_pacman_cache(&paths.pacman_cache_path)
-    {
-        return db;
-    }
-    PacmanDb::load_default()
+fn current_uid() -> u32 {
+    unsafe { libc::getuid() }
 }
 
 fn main() -> Result<()> {
@@ -221,7 +216,7 @@ fn main() -> Result<()> {
 
             let mut tree = scan(&opts, None)?;
             if save {
-                let pacman = load_pacman_fast(&idx_paths);
+                let pacman = load_pacman_db_smart(&idx_paths);
                 let runner = SystemCommandRunner;
                 let ctx =
                     DetectorContext::system(tree.root_path.clone(), &pacman, Some(&tree), &runner);
@@ -229,7 +224,7 @@ fn main() -> Result<()> {
                 let home = ctx.home.clone();
                 let xdg = XdgResolver::load(&home, &pacman);
                 let history = HistoryStore::open(&idx_paths.history_db_path)?;
-                let observed = history.load_observed_creators().unwrap_or_default();
+                let observed = load_observed_creators_for_uid(&idx_paths, current_uid());
                 let report = attribute_tree(&mut tree, &pacman, &findings, &xdg, &observed);
                 save_snapshot(&tree, &idx_paths.snapshot_path_for(&tree.root_path))?;
                 save_attribution_cache(&report, &idx_paths.attribution_path_for(&tree.root_path))?;
@@ -277,7 +272,7 @@ fn main() -> Result<()> {
             }
         }
         Commands::Sources { path, json } => {
-            let pacman = load_pacman_fast(&idx_paths);
+            let pacman = load_pacman_db_smart(&idx_paths);
             let runner = SystemCommandRunner;
             let ctx = DetectorContext::system(path, &pacman, None, &runner);
             let findings = run_all_detectors(&ctx);
@@ -330,17 +325,14 @@ fn main() -> Result<()> {
                 let mut opts = ScanOptions::new(canonical.clone());
                 opts.one_file_system = one_file_system;
                 let mut tree = scan(&opts, None)?;
-                let pacman = load_pacman_fast(&idx_paths);
+                let pacman = load_pacman_db_smart(&idx_paths);
                 let runner = SystemCommandRunner;
                 let ctx =
                     DetectorContext::system(tree.root_path.clone(), &pacman, Some(&tree), &runner);
                 let findings = run_all_detectors(&ctx);
                 let home = ctx.home.clone();
                 let xdg = XdgResolver::load(&home, &pacman);
-                let observed = HistoryStore::open(&idx_paths.history_db_path)
-                    .ok()
-                    .and_then(|h| h.load_observed_creators().ok())
-                    .unwrap_or_default();
+                let observed = load_observed_creators_for_uid(&idx_paths, current_uid());
                 attribute_tree(&mut tree, &pacman, &findings, &xdg, &observed)
             };
 
@@ -426,9 +418,15 @@ fn main() -> Result<()> {
         }
         Commands::RefreshPacmanIndex => {
             let db = PacmanDb::load_default();
-            save_pacman_cache(&db, &idx_paths.pacman_cache_path)?;
+            let target = if unsafe { libc::geteuid() } == 0 {
+                &idx_paths.system_pacman_cache_path
+            } else {
+                &idx_paths.pacman_cache_path
+            };
+            save_pacman_cache(&db, target)?;
             println!(
-                "Index pacman rafraîchi : {} paquets, {} chemins, {} orphelins.",
+                "Index pacman rafraîchi ({}) : {} paquets, {} chemins, {} orphelins.",
+                target.display(),
                 db.packages.len(),
                 db.path_to_pkg.len(),
                 db.find_orphans().len()
@@ -491,7 +489,7 @@ fn main() -> Result<()> {
                 keep_count: keep,
                 permanent,
             };
-            let pacman = load_pacman_fast(&idx_paths);
+            let pacman = load_pacman_db_smart(&idx_paths);
             let sim = simulate_action(&req, &pacman)?;
 
             println!("Action   : {} [{}]", sim.title, sim.safety.label_fr());

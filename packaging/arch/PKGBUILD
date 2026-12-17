@@ -1,6 +1,6 @@
 # Maintainer: Jean <hdg-zero@github>
 pkgname=cendre
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Analyseur de stockage natif pour Arch Linux avec attribution par programme et nettoyage sûr"
 arch=('x86_64')
@@ -14,25 +14,26 @@ optdepends=(
     'snapper: gestion des snapshots btrfs'
     'czkawka-gui: recherche de fichiers en double'
 )
+backup=('etc/cendre/helper.conf')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/hdg-zero/Cendre/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
     cd "$srcdir/Cendre-$pkgver"
-    export RUSTUP_TOOLCHAIN=stable
+    export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
     cd "$srcdir/Cendre-$pkgver"
-    export RUSTUP_TOOLCHAIN=stable
+    export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
     export CARGO_TARGET_DIR=target
     cargo build --frozen --release --workspace
 }
 
 check() {
     cd "$srcdir/Cendre-$pkgver"
-    export RUSTUP_TOOLCHAIN=stable
+    export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
     export CARGO_TARGET_DIR=target
     cargo test --frozen --workspace
 }
@@ -42,13 +43,14 @@ package() {
     install -Dm755 target/release/cendre "$pkgdir/usr/bin/cendre"
     install -Dm755 target/release/cendre-gui "$pkgdir/usr/bin/cendre-gui"
     install -Dm755 target/release/cendre-helper "$pkgdir/usr/lib/cendre/cendre-helper"
+    install -dm755 "$pkgdir/var/lib/cendre"
 
+    install -Dm644 packaging/arch/helper.conf \
+        "$pkgdir/etc/cendre/helper.conf"
     install -Dm644 packaging/arch/90-cendre-pacman.hook \
         "$pkgdir/usr/share/libalpm/hooks/90-cendre-pacman.hook"
     install -Dm644 packaging/arch/cendre-helper.service \
         "$pkgdir/usr/lib/systemd/system/cendre-helper.service"
-    install -Dm644 packaging/arch/cendre-fanotify.service \
-        "$pkgdir/usr/lib/systemd/system/cendre-fanotify.service"
     install -Dm644 packaging/arch/org.cendre.Helper.conf \
         "$pkgdir/usr/share/dbus-1/system.d/org.cendre.Helper.conf"
     install -Dm644 packaging/arch/org.cendre.Helper.service \

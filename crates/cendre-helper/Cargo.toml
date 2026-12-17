@@ -15,7 +15,7 @@ cendre-core = { path = "../cendre-core" }
 cendre-index = { path = "../cendre-index" }
 cendre-sources = { path = "../cendre-sources" }
 chrono.workspace = true
-clap.workspace = true
+clap = { workspace = true, features = ["env"] }
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

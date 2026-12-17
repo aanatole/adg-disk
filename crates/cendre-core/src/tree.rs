@@ -1,6 +1,8 @@
 //! Arbre compact en arène (`Vec<Node>` + arène d'octets pour les noms).
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -202,24 +204,34 @@ impl ScanTree {
     }
 
     #[inline]
-    pub fn node_name(&self, id: NodeId) -> String {
+    pub fn node_name_bytes(&self, id: NodeId) -> &[u8] {
         let Some(node) = self.get(id) else {
-            return String::new();
+            return b"";
         };
         let start = node.name_offset as usize;
         let end = start + node.name_len as usize;
-        String::from_utf8_lossy(&self.names[start..end]).into_owned()
+        &self.names[start..end]
     }
 
-    /// Reconstruit le chemin complet d'un nœud.
+    #[inline]
+    pub fn node_name_os(&self, id: NodeId) -> &OsStr {
+        OsStr::from_bytes(self.node_name_bytes(id))
+    }
+
+    #[inline]
+    pub fn node_name(&self, id: NodeId) -> String {
+        String::from_utf8_lossy(self.node_name_bytes(id)).into_owned()
+    }
+
+    /// Reconstruit le chemin complet exact (y compris pour les noms non UTF-8).
     pub fn node_path(&self, id: NodeId) -> PathBuf {
         if id == NodeId::ROOT || self.nodes.is_empty() {
             return self.root_path.clone();
         }
-        let mut parts: Vec<String> = Vec::new();
+        let mut parts: Vec<&OsStr> = Vec::new();
         let mut cur = id;
         while !cur.is_none() && cur != NodeId::ROOT {
-            parts.push(self.node_name(cur));
+            parts.push(self.node_name_os(cur));
             cur = NodeId(self.nodes[cur.0 as usize].parent);
         }
         let mut path = self.root_path.clone();
@@ -266,10 +278,10 @@ impl ScanTree {
         let rel = path.strip_prefix(&self.root_path).ok()?;
         let mut cur = NodeId::ROOT;
         for comp in rel.components() {
-            let target = comp.as_os_str().to_string_lossy();
+            let target = comp.as_os_str().as_encoded_bytes();
             let mut found = None;
             for child in self.children(cur) {
-                if self.node_name(child) == target {
+                if self.node_name_bytes(child) == target {
                     found = Some(child);
                     break;
                 }

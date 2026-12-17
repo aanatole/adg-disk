@@ -57,9 +57,9 @@ sudo pacman -U cendre-*-x86_64.pkg.tar.zst
 
 Le paquet installe automatiquement :
 - `cendre` (`/usr/bin/cendre`) et `cendre-gui` (`/usr/bin/cendre-gui`) + entrée bureau `.desktop`
-- `cendre-helper` (`/usr/lib/cendre/cendre-helper`) + conf D-Bus & politique Polkit (`auth_admin_keep`)
-- Les unités systemd `cendre-helper.service` et `cendre-fanotify.service` (désactivées par défaut)
-- Le hook libalpm `90-cendre-pacman.hook` qui rafraîchit l'index des paquets après chaque transaction `pacman`
+- `cendre-helper` (`/usr/lib/cendre/cendre-helper`) + conf D-Bus (groupe `wheel`) & politique Polkit (`auth_admin_keep`)
+- L'unité systemd unique `cendre-helper.service` et `/etc/cendre/helper.conf` (fanotify désactivé par défaut)
+- Le hook libalpm `90-cendre-pacman.hook` qui rafraîchit `/var/lib/cendre/pacman-db.zst` après chaque transaction `pacman`
 
 ### 2. Archive portable Linux x86_64 (`.tar.gz`)
 
@@ -207,8 +207,9 @@ Activer les services optionnels (sur Arch après installation du paquet) :
 # Helper D-Bus pour le nettoyage système et la lecture des zones root
 sudo systemctl enable --now cendre-helper.service
 
-# Optionnel : démon fanotify pour la couche 5 et l'onglet En direct
-sudo systemctl enable --now cendre-fanotify.service
+# Optionnel : activer aussi fanotify dans le même helper
+echo 'CENDRE_FANOTIFY=1' | sudo tee /etc/cendre/helper.conf
+sudo systemctl restart cendre-helper.service
 ```
 
 ---

@@ -8,13 +8,13 @@ use std::time::Duration;
 use cendre_core::{NodeId, ScanOptions, ScanProgress, ScanTree, format_bytes, scan};
 use cendre_helper::HelperClient;
 use cendre_index::{
-    HistoryStore, IndexPaths, load_attribution_cache, load_pacman_cache, load_snapshot,
-    save_attribution_cache, save_snapshot,
+    HistoryStore, IndexPaths, load_attribution_cache, load_observed_creators_for_uid,
+    load_pacman_db_smart, load_snapshot, save_attribution_cache, save_snapshot,
 };
 use cendre_sources::{
     ActionLog, ActionLogEntry, AttributionReport, CleanupRequest, DetectorContext, DryRunResult,
-    PacmanDb, SourceFinding, SystemCommandRunner, XdgResolver, attribute_tree, execute_action,
-    run_all_detectors, simulate_action,
+    ExecutionResult, PacmanDb, SourceFinding, SystemCommandRunner, XdgResolver, attribute_tree,
+    execute_action, run_all_detectors, simulate_action,
 };
 use egui::RichText;
 
@@ -41,6 +41,7 @@ struct ScanCompleted {
     tree: Result<ScanTree, String>,
     findings: Vec<SourceFinding>,
     report: Option<AttributionReport>,
+    pacman_db: Arc<PacmanDb>,
 }
 
 struct ScanHandle {
@@ -48,11 +49,18 @@ struct ScanHandle {
     rx: mpsc::Receiver<ScanCompleted>,
 }
 
-struct PendingCleanup {
-    request: CleanupRequest,
-    dry_run: DryRunResult,
-    permanent_override: bool,
-    status_message: Option<String>,
+enum CleanupModalState {
+    Simulating {
+        title: String,
+        rx: mpsc::Receiver<Result<(CleanupRequest, DryRunResult), String>>,
+    },
+    Ready {
+        request: CleanupRequest,
+        dry_run: Box<DryRunResult>,
+        permanent_override: bool,
+        status_message: Option<String>,
+        executing: Option<mpsc::Receiver<Result<ExecutionResult, String>>>,
+    },
 }
 
 pub struct CendreApp {
@@ -61,13 +69,15 @@ pub struct CendreApp {
     tree: Option<ScanTree>,
     findings: Vec<SourceFinding>,
     attribution: Option<AttributionReport>,
+    pacman_db: Arc<PacmanDb>,
     last_error: Option<String>,
     scan_handle: Option<ScanHandle>,
     index_paths: IndexPaths,
     helper_available: bool,
+    helper_probe_rx: Option<mpsc::Receiver<bool>>,
     show_action_log: bool,
     recent_logs: Vec<ActionLogEntry>,
-    pending_cleanup: Option<PendingCleanup>,
+    cleanup_modal: Option<CleanupModalState>,
     sources_state: SourcesViewState,
     programs_state: ProgramsViewState,
     tree_state: TreeViewState,
@@ -83,8 +93,12 @@ impl CendreApp {
             .unwrap_or_else(|| PathBuf::from("/"));
 
         let index_paths = IndexPaths::default_user();
-        let helper_available = HelperClient::is_system_available();
         let recent_logs = ActionLog::default_user().read_recent(30);
+
+        let (helper_tx, helper_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = helper_tx.send(HelperClient::is_system_available());
+        });
 
         let mut app = Self {
             root_input: default_root.to_string_lossy().into_owned(),
@@ -92,13 +106,15 @@ impl CendreApp {
             tree: None,
             findings: Vec::new(),
             attribution: None,
+            pacman_db: Arc::new(PacmanDb::default()),
             last_error: None,
             scan_handle: None,
             index_paths,
-            helper_available,
+            helper_available: false,
+            helper_probe_rx: Some(helper_rx),
             show_action_log: false,
             recent_logs,
-            pending_cleanup: None,
+            cleanup_modal: None,
             sources_state: SourcesViewState::default(),
             programs_state: ProgramsViewState::default(),
             tree_state: TreeViewState::default(),
@@ -168,12 +184,7 @@ impl CendreApp {
 
         std::thread::spawn(move || {
             let opts = ScanOptions::new(path.clone());
-            let pacman = if idx_paths.pacman_cache_path.exists() {
-                load_pacman_cache(&idx_paths.pacman_cache_path)
-                    .unwrap_or_else(|_| PacmanDb::load_default())
-            } else {
-                PacmanDb::load_default()
-            };
+            let pacman = Arc::new(load_pacman_db_smart(&idx_paths));
             let runner = SystemCommandRunner;
             let res = scan(&opts, Some(&progress_bg));
             match res {
@@ -187,10 +198,8 @@ impl CendreApp {
                     let findings = run_all_detectors(&ctx);
                     let home = ctx.home.clone();
                     let xdg = XdgResolver::load(&home, &pacman);
-                    let observed = HistoryStore::open(&idx_paths.history_db_path)
-                        .ok()
-                        .and_then(|h| h.load_observed_creators().ok())
-                        .unwrap_or_default();
+                    let uid = unsafe { libc::getuid() };
+                    let observed = load_observed_creators_for_uid(&idx_paths, uid);
                     let report = attribute_tree(&mut tree, &pacman, &findings, &xdg, &observed);
 
                     if !progress_bg.is_cancelled() {
@@ -208,6 +217,7 @@ impl CendreApp {
                         tree: Ok(tree),
                         findings,
                         report: Some(report),
+                        pacman_db: pacman,
                     });
                 }
                 Err(err) => {
@@ -217,6 +227,7 @@ impl CendreApp {
                         tree: Err(err.to_string()),
                         findings,
                         report: None,
+                        pacman_db: pacman,
                     });
                 }
             }
@@ -226,95 +237,81 @@ impl CendreApp {
     }
 
     fn open_cleanup_modal(&mut self, req: CleanupRequest) {
-        let pacman = PacmanDb::load_default();
-        match simulate_action(&req, &pacman) {
-            Ok(dry_run) => {
-                self.pending_cleanup = Some(PendingCleanup {
-                    permanent_override: req.permanent,
-                    request: req,
-                    dry_run,
-                    status_message: None,
-                });
-            }
-            Err(err) => {
-                self.last_error = Some(err.to_string());
-            }
-        }
+        let title = req.action_id.clone();
+        let pacman = Arc::clone(&self.pacman_db);
+        let idx_paths = self.index_paths.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let db = if pacman.is_empty() {
+                load_pacman_db_smart(&idx_paths)
+            } else {
+                (*pacman).clone()
+            };
+            let res = simulate_action(&req, &db)
+                .map(|dry| (req, dry))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        self.cleanup_modal = Some(CleanupModalState::Simulating { title, rx });
     }
 
     fn draw_cleanup_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut pending) = self.pending_cleanup.take() else {
+        let Some(state) = self.cleanup_modal.take() else {
             return;
         };
 
-        let mut keep_open = true;
-        egui::Window::new(format!("Confirmation — {}", pending.dry_run.title))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_min_width(480.0);
-                ui.label(format!(
-                    "Niveau : {} | Gain estimé : {} | Réversible : {}",
-                    pending.dry_run.safety.label_fr(),
-                    format_bytes(pending.dry_run.estimated_bytes),
-                    if pending.dry_run.reversible && !pending.permanent_override {
-                        "Oui (corbeille)"
-                    } else {
-                        "Non"
+        let mut next_state: Option<CleanupModalState> = None;
+
+        match state {
+            CleanupModalState::Simulating { title, rx } => {
+                if let Ok(res) = rx.try_recv() {
+                    match res {
+                        Ok((request, dry_run)) => {
+                            next_state = Some(CleanupModalState::Ready {
+                                permanent_override: request.permanent,
+                                request,
+                                dry_run: Box::new(dry_run),
+                                status_message: None,
+                                executing: None,
+                            });
+                        }
+                        Err(err) => {
+                            self.last_error = Some(err);
+                        }
                     }
-                ));
-                ui.add_space(6.0);
-                ui.label(RichText::new("Commande exacte :").strong());
-                ui.code(&pending.dry_run.exact_command);
-
-                if !pending.dry_run.details.trim().is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(&pending.dry_run.details)
-                            .small()
-                            .color(TEXT_MUTED),
-                    );
-                }
-
-                if let Some(warn) = &pending.dry_run.active_process_warning {
-                    ui.add_space(6.0);
-                    ui.colored_label(DANGER_RED, warn);
-                }
-
-                if pending.request.action_id == "move_to_trash"
-                    || pending.request.action_id == "user_cache_trash"
-                {
-                    ui.checkbox(
-                        &mut pending.permanent_override,
-                        "Suppression définitive (contourne la corbeille XDG)",
-                    );
-                    pending.request.permanent = pending.permanent_override;
-                }
-
-                if let Some(msg) = &pending.status_message {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(msg).color(WARN_YELLOW));
-                }
-
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Annuler").clicked() {
-                        keep_open = false;
+                    ctx.request_repaint();
+                } else {
+                    let mut keep = true;
+                    egui::Window::new(format!("Simulation — {title}"))
+                        .collapsible(false)
+                        .resizable(false)
+                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                        .show(ctx, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Simulation de l'action en cours...");
+                            });
+                            if ui.button("Annuler").clicked() {
+                                keep = false;
+                            }
+                        });
+                    if keep {
+                        next_state = Some(CleanupModalState::Simulating { title, rx });
+                        ctx.request_repaint_after(Duration::from_millis(80));
                     }
-                    let can_run = pending.dry_run.active_process_warning.is_none();
-                    if ui
-                        .add_enabled(can_run, egui::Button::new("Exécuter"))
-                        .clicked()
-                    {
-                        let res = if pending.dry_run.requires_root {
-                            HelperClient::connect(false).and_then(|c| c.execute(&pending.request))
-                        } else {
-                            let pacman = PacmanDb::load_default();
-                            let log = ActionLog::default_user();
-                            execute_action(&pending.request, &pacman, &log)
-                        };
-
+                }
+            }
+            CleanupModalState::Ready {
+                mut request,
+                dry_run,
+                mut permanent_override,
+                mut status_message,
+                mut executing,
+            } => {
+                let mut keep_open = true;
+                if let Some(rx) = &executing {
+                    if let Ok(res) = rx.try_recv() {
+                        executing = None;
                         match res {
                             Ok(exec_res) => {
                                 self.recent_logs = ActionLog::default_user().read_recent(30);
@@ -323,25 +320,133 @@ impl CendreApp {
                                 self.start_scan();
                             }
                             Err(err) => {
-                                pending.status_message = Some(format!("Erreur : {err}"));
+                                status_message = Some(format!("Erreur : {err}"));
                             }
                         }
+                        ctx.request_repaint();
+                    } else {
+                        ctx.request_repaint_after(Duration::from_millis(80));
                     }
-                });
-            });
+                }
 
-        if keep_open {
-            self.pending_cleanup = Some(pending);
+                if keep_open {
+                    egui::Window::new(format!("Confirmation — {}", dry_run.title))
+                        .collapsible(false)
+                        .resizable(false)
+                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                        .show(ctx, |ui| {
+                            ui.set_min_width(480.0);
+                            ui.label(format!(
+                                "Niveau : {} | Gain estimé : {} | Réversible : {}",
+                                dry_run.safety.label_fr(),
+                                format_bytes(dry_run.estimated_bytes),
+                                if dry_run.reversible && !permanent_override {
+                                    "Oui (corbeille)"
+                                } else {
+                                    "Non"
+                                }
+                            ));
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Commande exacte :").strong());
+                            ui.code(&dry_run.exact_command);
+
+                            if !dry_run.details.trim().is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(&dry_run.details).small().color(TEXT_MUTED));
+                            }
+
+                            if let Some(warn) = &dry_run.active_process_warning {
+                                ui.add_space(6.0);
+                                ui.colored_label(DANGER_RED, warn);
+                            }
+
+                            if request.action_id == "move_to_trash"
+                                || request.action_id == "user_cache_trash"
+                            {
+                                ui.checkbox(
+                                    &mut permanent_override,
+                                    "Suppression définitive (contourne la corbeille XDG)",
+                                );
+                                request.permanent = permanent_override;
+                            }
+
+                            if let Some(msg) = &status_message {
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(msg).color(WARN_YELLOW));
+                            }
+
+                            ui.add_space(10.0);
+                            let is_running = executing.is_some();
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(!is_running, egui::Button::new("Annuler"))
+                                    .clicked()
+                                {
+                                    keep_open = false;
+                                }
+                                let can_run =
+                                    !is_running && dry_run.active_process_warning.is_none();
+                                if ui
+                                    .add_enabled(can_run, egui::Button::new("Exécuter"))
+                                    .clicked()
+                                {
+                                    let req_bg = request.clone();
+                                    let requires_root = dry_run.requires_root;
+                                    let pacman_bg = Arc::clone(&self.pacman_db);
+                                    let (tx, rx) = mpsc::channel();
+                                    std::thread::spawn(move || {
+                                        let res = if requires_root {
+                                            HelperClient::connect(false)
+                                                .and_then(|c| c.execute(&req_bg))
+                                                .map_err(|e| e.to_string())
+                                        } else {
+                                            let log = ActionLog::default_user();
+                                            execute_action(&req_bg, &pacman_bg, &log)
+                                                .map_err(|e| e.to_string())
+                                        };
+                                        let _ = tx.send(res);
+                                    });
+                                    executing = Some(rx);
+                                    status_message = Some("Exécution en cours...".into());
+                                    ctx.request_repaint_after(Duration::from_millis(80));
+                                }
+                                if is_running {
+                                    ui.spinner();
+                                }
+                            });
+                        });
+                }
+
+                if keep_open {
+                    next_state = Some(CleanupModalState::Ready {
+                        request,
+                        dry_run,
+                        permanent_override,
+                        status_message,
+                        executing,
+                    });
+                }
+            }
         }
+
+        self.cleanup_modal = next_state;
     }
 
     fn poll_scan(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.helper_probe_rx
+            && let Ok(avail) = rx.try_recv()
+        {
+            self.helper_available = avail;
+            self.helper_probe_rx = None;
+        }
+
         let Some(handle) = &self.scan_handle else {
             return;
         };
 
         if let Ok(done) = handle.rx.try_recv() {
             self.findings = done.findings;
+            self.pacman_db = done.pacman_db;
             match done.tree {
                 Ok(t) => {
                     let root_p = t.root_path.clone();

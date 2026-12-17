@@ -33,9 +33,13 @@ else
     install -Dm755 "$SCRIPT_DIR/bin/cendre" /usr/bin/cendre
     install -Dm755 "$SCRIPT_DIR/bin/cendre-gui" /usr/bin/cendre-gui
     install -Dm755 "$SCRIPT_DIR/bin/cendre-helper" /usr/lib/cendre/cendre-helper
+    install -dm755 /var/lib/cendre
+    if [[ ! -f /etc/cendre/helper.conf ]]; then
+        install -Dm644 "$SCRIPT_DIR/packaging/arch/helper.conf" /etc/cendre/helper.conf
+    fi
     install -Dm644 "$SCRIPT_DIR/packaging/arch/90-cendre-pacman.hook" /usr/share/libalpm/hooks/90-cendre-pacman.hook
     install -Dm644 "$SCRIPT_DIR/packaging/arch/cendre-helper.service" /usr/lib/systemd/system/cendre-helper.service
-    install -Dm644 "$SCRIPT_DIR/packaging/arch/cendre-fanotify.service" /usr/lib/systemd/system/cendre-fanotify.service
+    rm -f /usr/lib/systemd/system/cendre-fanotify.service
     install -Dm644 "$SCRIPT_DIR/packaging/arch/org.cendre.Helper.conf" /usr/share/dbus-1/system.d/org.cendre.Helper.conf
     install -Dm644 "$SCRIPT_DIR/packaging/arch/org.cendre.Helper.service" /usr/share/dbus-1/system-services/org.cendre.Helper.service
     install -Dm644 "$SCRIPT_DIR/packaging/arch/org.cendre.helper.policy" /usr/share/polkit-1/actions/org.cendre.helper.policy

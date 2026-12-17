@@ -18,6 +18,12 @@ pub struct ProjectMarker {
 /// Inspecte un répertoire `dir` (et son parent pour `target/` / `node_modules/` / `.venv/`)
 /// pour déterminer s'il appartient à un outil de développement et un projet précis.
 pub fn detect_project_marker(dir: &Path) -> Option<ProjectMarker> {
+    if ["/usr", "/etc", "/opt", "/var"]
+        .iter()
+        .any(|prefix| dir.starts_with(prefix))
+    {
+        return None;
+    }
     let dir_name = dir.file_name()?.to_string_lossy();
 
     // 1. Dossiers d'artefacts typiques rattachés au projet parent.
@@ -226,5 +232,7 @@ mod tests {
         let js_marker = detect_project_marker(&nm).unwrap();
         assert_eq!(js_marker.tool, "npm");
         assert_eq!(js_marker.project_name, "my-app");
+
+        assert!(detect_project_marker(Path::new("/usr/lib/go/src")).is_none());
     }
 }

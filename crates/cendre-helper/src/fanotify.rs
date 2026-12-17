@@ -1,15 +1,18 @@
 //! Démon `fanotify` optionnel (`FAN_MARK_FILESYSTEM` + `FAN_REPORT_DFID_NAME`).
 
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use cendre_index::{HistoryStore, IndexPaths};
+use cendre_index::{
+    IndexPaths, ObservedCreator, load_observed_creators_file, save_observed_creators,
+};
 use cendre_sources::PacmanDb;
 
 use crate::dbus_service::{FanotifyEventDto, FanotifyEventLog};
@@ -33,6 +36,8 @@ pub const FAN_DELETE: u64 = 0x0000_0200;
 pub const FAN_Q_OVERFLOW: u64 = 0x0000_4000;
 
 const FAN_EVENT_INFO_TYPE_DFID_NAME: u8 = 2;
+const MAX_OBSERVED_ENTRIES: usize = 200_000;
+const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -65,7 +70,36 @@ pub struct RawFanotifyRecord {
     pub file_name: Option<String>,
 }
 
-/// Résultat d'une boucle d'observation `fanotify`.
+/// Met à jour la table des créateurs observés selon un événement fanotify (création/suppression).
+pub fn apply_observed_delta(
+    observed: &mut HashMap<String, ObservedCreator>,
+    path: String,
+    mask: u64,
+    uid: u32,
+    owner: String,
+) -> bool {
+    if (mask & (FAN_DELETE | FAN_MOVED_FROM)) != 0 {
+        return observed.remove(&path).is_some();
+    }
+    if (mask & (FAN_CREATE | FAN_CLOSE_WRITE | FAN_MOVED_TO)) != 0 {
+        if observed.len() >= MAX_OBSERVED_ENTRIES && !observed.contains_key(&path) {
+            // Éviction simple pour borner la mémoire et le fichier persisté.
+            let to_drop: Vec<String> = observed
+                .keys()
+                .take(MAX_OBSERVED_ENTRIES / 10)
+                .cloned()
+                .collect();
+            for k in to_drop {
+                observed.remove(&k);
+            }
+        }
+        observed.insert(path, ObservedCreator { uid, owner });
+        return true;
+    }
+    false
+}
+
+/// Boucle d'observation `fanotify` sobre (poll + batching toutes les 2 s).
 pub struct FanotifyWatcher {
     watch_path: PathBuf,
     event_log: Arc<Mutex<FanotifyEventLog>>,
@@ -97,8 +131,8 @@ impl FanotifyWatcher {
 
         let c_path = CString::new(self.watch_path.to_string_lossy().as_bytes())
             .context("chemin watch invalide")?;
-        let mask =
-            FAN_CREATE | FAN_MODIFY | FAN_CLOSE_WRITE | FAN_DELETE | FAN_MOVED_TO | FAN_MOVED_FROM;
+        // Sans FAN_MODIFY pour éviter de saturer pendant les écritures séquentielles.
+        let mask = FAN_CREATE | FAN_CLOSE_WRITE | FAN_DELETE | FAN_MOVED_TO | FAN_MOVED_FROM;
         let mark_rc = unsafe {
             libc::fanotify_mark(
                 fan_fd.as_raw_fd(),
@@ -120,22 +154,50 @@ impl FanotifyWatcher {
             .with_context(|| format!("ouverture de {}", self.watch_path.display()))?;
         let mount_fd = mount_file.as_raw_fd();
 
+        let self_pid = std::process::id() as i32;
         let pacman = PacmanDb::load_default();
         let idx_paths = IndexPaths::default_user();
-        let history = HistoryStore::open(&idx_paths.history_db_path).ok();
+        let observed_path = idx_paths.system_observed_path.clone();
+        let mut observed = load_observed_creators_file(&observed_path).unwrap_or_default();
+        let mut dirty = false;
+        let mut last_flush = Instant::now();
 
         let mut buf = vec![0u8; 64 * 1024];
         tracing::info!("Démon fanotify actif sur {}", self.watch_path.display());
 
         while !self.stop_flag.load(Ordering::Relaxed) {
+            if dirty && last_flush.elapsed() >= FLUSH_INTERVAL {
+                if let Err(err) = save_observed_creators(&observed, &observed_path) {
+                    tracing::warn!("échec flush observed.zst : {err}");
+                } else {
+                    dirty = false;
+                    last_flush = Instant::now();
+                }
+            }
+
+            let mut pfd = libc::pollfd {
+                fd: fan_fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let poll_rc = unsafe { libc::poll(&mut pfd, 1, 500) };
+            if poll_rc < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                bail!("poll fanotify échoué : {err}");
+            }
+            if poll_rc == 0 {
+                continue;
+            }
+
             let n = unsafe { libc::read(fan_fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
             if n < 0 {
                 let err = std::io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::EAGAIN) {
-                    std::thread::sleep(Duration::from_millis(120));
-                    continue;
-                }
-                if err.raw_os_error() == Some(libc::EINTR) {
+                if err.raw_os_error() == Some(libc::EAGAIN)
+                    || err.raw_os_error() == Some(libc::EINTR)
+                {
                     continue;
                 }
                 bail!("lecture fanotify échouée : {err}");
@@ -146,6 +208,9 @@ impl FanotifyWatcher {
 
             let records = parse_fanotify_buffer(&buf[..n as usize]);
             for rec in records {
+                if rec.pid == self_pid {
+                    continue;
+                }
                 if rec.overflow {
                     tracing::warn!(
                         "FAN_Q_OVERFLOW détecté sur {} — un rescan complet est recommandé",
@@ -156,6 +221,7 @@ impl FanotifyWatcher {
                     guard.push(FanotifyEventDto {
                         seq: 0,
                         timestamp: chrono::Utc::now().timestamp(),
+                        uid: 0,
                         pid: 0,
                         comm: "kernel".into(),
                         owner: "fanotify-overflow".into(),
@@ -176,19 +242,24 @@ impl FanotifyWatcher {
                 };
 
                 let pid = rec.pid.max(0) as u32;
-                let (comm, owner) = resolve_pid_owner(pid, &pacman);
+                let (uid, comm, owner) = resolve_pid_owner_and_uid(pid, &pacman);
                 let kind = mask_to_kind(rec.mask).to_string();
 
-                if let Some(ref hist) = history
-                    && (rec.mask & (FAN_CREATE | FAN_CLOSE_WRITE | FAN_MOVED_TO)) != 0
-                {
-                    let _ = hist.record_observed_creator(&path_str, &owner);
+                if apply_observed_delta(
+                    &mut observed,
+                    path_str.clone(),
+                    rec.mask,
+                    uid,
+                    owner.clone(),
+                ) {
+                    dirty = true;
                 }
 
                 let mut guard = self.event_log.lock().expect("fanotify log");
                 guard.push(FanotifyEventDto {
                     seq: 0,
                     timestamp: chrono::Utc::now().timestamp(),
+                    uid,
                     pid,
                     comm,
                     owner,
@@ -198,6 +269,9 @@ impl FanotifyWatcher {
             }
         }
 
+        if dirty {
+            let _ = save_observed_creators(&observed, &observed_path);
+        }
         Ok(())
     }
 }
@@ -245,7 +319,6 @@ pub fn parse_fanotify_buffer(buf: &[u8]) -> Vec<RawFanotifyRecord> {
                 break;
             }
             if hdr.info_type == FAN_EVENT_INFO_TYPE_DFID_NAME {
-                // Layout: hdr (4) + fsid (8) + handle_bytes (4) + handle_type (4) + f_handle + name\0
                 let fid_base = info_off + hdr_size + 8;
                 if fid_base + 8 <= info_off + info_len {
                     let h_bytes_len = u32::from_ne_bytes(
@@ -321,7 +394,16 @@ fn resolve_dfid_name_path(
     Some(full.to_string_lossy().into_owned())
 }
 
-fn resolve_pid_owner(pid: u32, pacman: &PacmanDb) -> (String, String) {
+fn resolve_pid_owner_and_uid(pid: u32, pacman: &PacmanDb) -> (u32, String, String) {
+    let uid = fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|st| {
+            st.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|v| v.parse::<u32>().ok())
+        })
+        .unwrap_or(0);
     let comm = fs::read_to_string(format!("/proc/{pid}/comm"))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| format!("pid:{pid}"));
@@ -331,7 +413,7 @@ fn resolve_pid_owner(pid: u32, pacman: &PacmanDb) -> (String, String) {
         .and_then(|p| pacman.owner_of(p))
         .map(|pkg| pkg.name.clone())
         .unwrap_or_else(|| comm.clone());
-    (comm, owner)
+    (uid, comm, owner)
 }
 
 pub fn mask_to_kind(mask: u64) -> &'static str {
@@ -362,7 +444,6 @@ mod tests {
     fn parses_dfid_name_and_overflow_events() {
         let mut buf = Vec::new();
 
-        // Événement 1 : FAN_CREATE avec FAN_EVENT_INFO_TYPE_DFID_NAME
         let handle = [0xAAu8, 0xBB, 0xCC, 0xDD];
         let name = b"build.o\0";
         let info_len = (4 + 8 + 4 + 4 + handle.len() + name.len()) as u16;
@@ -387,13 +468,12 @@ mod tests {
         buf.extend_from_slice(meta1_bytes);
         buf.extend_from_slice(&[FAN_EVENT_INFO_TYPE_DFID_NAME, 0]);
         buf.extend_from_slice(&info_len.to_ne_bytes());
-        buf.extend_from_slice(&[0u8; 8]); // fsid
+        buf.extend_from_slice(&[0u8; 8]);
         buf.extend_from_slice(&(handle.len() as u32).to_ne_bytes());
         buf.extend_from_slice(&1i32.to_ne_bytes());
         buf.extend_from_slice(&handle);
         buf.extend_from_slice(name);
 
-        // Événement 2 : FAN_Q_OVERFLOW
         let meta2 = FanotifyEventMetadata {
             event_len: meta_len as u32,
             vers: 3,
@@ -426,6 +506,7 @@ mod tests {
             log.push(FanotifyEventDto {
                 seq: 0,
                 timestamp: i,
+                uid: 1000,
                 pid: 1,
                 comm: "cargo".into(),
                 owner: "cargo".into(),
@@ -435,5 +516,27 @@ mod tests {
         }
         assert_eq!(log.events.len(), 256);
         assert_eq!(log.since(295).len(), 5);
+    }
+
+    #[test]
+    fn observed_delta_inserts_and_prunes_on_delete() {
+        let mut map = HashMap::new();
+        assert!(apply_observed_delta(
+            &mut map,
+            "/tmp/a.iso".into(),
+            FAN_CREATE,
+            1000,
+            "curl".into()
+        ));
+        assert_eq!(map.get("/tmp/a.iso").unwrap().owner, "curl");
+
+        assert!(apply_observed_delta(
+            &mut map,
+            "/tmp/a.iso".into(),
+            FAN_DELETE,
+            1000,
+            "curl".into()
+        ));
+        assert!(!map.contains_key("/tmp/a.iso"));
     }
 }

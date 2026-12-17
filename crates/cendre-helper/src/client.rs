@@ -17,6 +17,7 @@ pub trait Helper {
     fn execute_action(&self, action_id: &str, params_json: &str) -> zbus::Result<String>;
     fn get_root_source_stats(&self) -> zbus::Result<String>;
     fn get_recent_fanotify_events(&self, since_seq: u64) -> zbus::Result<String>;
+    fn fanotify_status(&self) -> zbus::Result<(bool, u64)>;
 }
 
 /// Client synchrone vers le service D-Bus `org.cendre.Helper`.
@@ -80,5 +81,9 @@ impl HelperClient {
             .rt
             .block_on(self.proxy.get_recent_fanotify_events(since_seq))?;
         Ok(serde_json::from_str(&json)?)
+    }
+
+    pub fn fanotify_status(&self) -> Result<(bool, u64)> {
+        Ok(self.rt.block_on(self.proxy.fanotify_status())?)
     }
 }

@@ -68,8 +68,9 @@ L'agrégation par propriétaire additionne uniquement la taille propre de chaque
 
 ## Sécurité et nettoyage sûr
 
-- Aucun appel shell libre dans `cendre-helper` : API D-Bus fermée (`CleanupActionId` whitelisté) et exécution directe via `Command::new`.
-- Garde `is_protected_path` interdisant `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/var/lib/pacman`, les fichiers appartenant à un paquet pacman et la suppression fichier par fichier dans `/.snapshots` ou `/timeshift-btrfs`.
+- Aucun appel shell libre ni chemin libre dans `cendre-helper` : API D-Bus fermée aux seules 6 actions système (`PaccacheKeep2`, `JournalVacuum`, `CoredumpClean`, `DockerPrune`, `PacmanOrphansRemove`, `SnapperDeleteOld`), authentification Polkit sur `SimulateAction`, `ExecuteAction`, `GetRootSourceStats` et `GetRecentFanotifyEvents`, et accès D-Bus limité à `root` et au groupe `wheel`.
+- Garde `is_protected_path` refusant tout chemin relatif ou contenant `.` / `..`, sans jamais canonicaliser le dernier composant (un lien symbolique vers un projet n'expose jamais sa cible), interdisant `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, `/home` d'autrui, les fichiers appartenant à un paquet pacman et la suppression fichier par fichier dans `/.snapshots` ou `/timeshift-btrfs`.
+- Un seul processus `cendre-helper` configuré par `/etc/cendre/helper.conf` (`CENDRE_FANOTIFY=1`), écrivant l'état partagé dans `/var/lib/cendre/` (lisible par les utilisateurs, filtré par UID). Note : le durcissement systemd et les actions privilèges restent à valider sur une VM Arch réelle.
 - Vérification préalable qu'aucun processus cible (Firefox, Chromium, VS Code…) ne tourne avant de toucher son cache.
 - Déplacement réversible vers la corbeille FreeDesktop XDG (`~/.local/share/Trash`) par défaut ; journal d'audit JSONL dans `~/.local/state/cendre/actions.log`.
 
