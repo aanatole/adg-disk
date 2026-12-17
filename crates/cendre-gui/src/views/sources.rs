@@ -1,7 +1,9 @@
-//! Vue 1 : Tableau de bord des sources Arch Linux détectées.
+//! Vue 1 : Tableau de bord des sources Arch Linux détectées + déclenchement du nettoyage sûr.
+
+use std::path::PathBuf;
 
 use cendre_core::format_bytes;
-use cendre_sources::{SourceCategory, SourceFinding};
+use cendre_sources::{CleanupRequest, SourceCategory, SourceFinding};
 use egui::{Color32, RichText};
 
 use crate::theme::{ACCENT_EMBER, BG_PANEL, TEXT_MUTED, category_color};
@@ -10,14 +12,14 @@ use crate::theme::{ACCENT_EMBER, BG_PANEL, TEXT_MUTED, category_color};
 pub struct SourcesViewState {
     pub filter_text: String,
     pub selected_category: Option<SourceCategory>,
-    pub selected_action_preview: Option<(String, String)>,
 }
 
 pub fn draw_sources_view(
     ui: &mut egui::Ui,
     findings: &[SourceFinding],
     state: &mut SourcesViewState,
-) {
+) -> Option<CleanupRequest> {
+    let mut requested_cleanup: Option<CleanupRequest> = None;
     let total_bytes: u64 = findings.iter().map(|f| f.allocated_bytes).sum();
 
     ui.horizontal(|ui| {
@@ -25,7 +27,7 @@ pub fn draw_sources_view(
         ui.add_space(12.0);
         ui.label(
             RichText::new(format!(
-                "{} postes • {} récupérables/identifiés",
+                "{} postes • {} identifiés",
                 findings.len(),
                 format_bytes(total_bytes)
             ))
@@ -63,28 +65,13 @@ pub fn draw_sources_view(
         }
     });
 
-    if let Some((title, cmd)) = state.selected_action_preview.clone() {
-        ui.add_space(6.0);
-        egui::Frame::group(ui.style())
-            .fill(BG_PANEL)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Action ({title}) :")).strong());
-                    ui.code(&cmd);
-                    if ui.button("Fermer").clicked() {
-                        state.selected_action_preview = None;
-                    }
-                });
-            });
-    }
-
     ui.add_space(8.0);
     if findings.is_empty() {
         ui.label(
             RichText::new("Aucune source détectée pour ce chemin (ou scan non effectué).")
                 .color(TEXT_MUTED),
         );
-        return;
+        return None;
     }
 
     let query = state.filter_text.trim().to_lowercase();
@@ -111,10 +98,16 @@ pub fn draw_sources_view(
                         ui.label(RichText::new(&f.name).strong().size(15.0));
                         ui.label(RichText::new(format!("({})", f.program)).color(TEXT_MUTED));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if let Some(cmd) = &f.recommended_action
-                                && ui.button("Prévisualiser nettoyage").clicked()
+                            if let Some(action_id) = &f.action_id
+                                && ui.button("Simuler / Nettoyer").clicked()
                             {
-                                state.selected_action_preview = Some((f.name.clone(), cmd.clone()));
+                                let first_path: Option<PathBuf> = f.paths.first().cloned();
+                                requested_cleanup = Some(CleanupRequest {
+                                    action_id: action_id.clone(),
+                                    path: first_path,
+                                    keep_count: None,
+                                    permanent: false,
+                                });
                             }
                             ui.label(
                                 RichText::new(format_bytes(f.allocated_bytes))
@@ -149,6 +142,17 @@ pub fn draw_sources_view(
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
+                                                if let (Some(action_id), Some(p)) =
+                                                    (&f.action_id, &item.path)
+                                                    && ui.small_button("Nettoyer").clicked()
+                                                {
+                                                    requested_cleanup = Some(CleanupRequest {
+                                                        action_id: action_id.clone(),
+                                                        path: Some(p.clone()),
+                                                        keep_count: None,
+                                                        permanent: false,
+                                                    });
+                                                }
                                                 ui.label(format_bytes(item.allocated_bytes));
                                             },
                                         );
@@ -160,4 +164,6 @@ pub fn draw_sources_view(
             ui.add_space(4.0);
         }
     });
+
+    requested_cleanup
 }

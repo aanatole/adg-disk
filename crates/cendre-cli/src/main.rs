@@ -9,12 +9,14 @@ use cendre_core::{
     NodeId, ScanOptions, ScannerBackend, export_ncdu_json, format_bar, format_bytes,
     format_signed_bytes, scan, scan_open_deleted,
 };
+use cendre_helper::HelperClient;
 use cendre_index::{
     HistoryStore, IndexPaths, load_attribution_cache, load_pacman_cache, save_attribution_cache,
     save_pacman_cache, save_snapshot,
 };
 use cendre_sources::{
-    DetectorContext, PacmanDb, SystemCommandRunner, XdgResolver, attribute_tree, run_all_detectors,
+    ActionLog, CleanupRequest, DetectorContext, PacmanDb, SystemCommandRunner, XdgResolver,
+    attribute_tree, execute_action, list_catalog, run_all_detectors, simulate_action,
 };
 
 #[derive(Parser, Debug)]
@@ -128,6 +130,40 @@ enum Commands {
         /// Sortie JSON
         #[arg(long)]
         json: bool,
+    },
+
+    /// Simule ou exécute une action de nettoyage sûre (whitelist)
+    Clean {
+        /// Identifiant de l'action (voir --list)
+        action: Option<String>,
+
+        /// Liste les actions autorisées du catalogue
+        #[arg(long)]
+        list: bool,
+
+        /// Simule uniquement (par défaut tant que --execute n'est pas passé)
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Exécute réellement l'action après affichage de la commande exacte
+        #[arg(long)]
+        execute: bool,
+
+        /// Ne demande pas de confirmation interactive
+        #[arg(short = 'y', long)]
+        yes: bool,
+
+        /// Chemin cible (ex: projet cargo ou dossier cache)
+        #[arg(long)]
+        path: Option<PathBuf>,
+
+        /// Nombre de versions/snapshots à conserver
+        #[arg(long)]
+        keep: Option<u32>,
+
+        /// Suppression définitive au lieu de la corbeille XDG
+        #[arg(long)]
+        permanent: bool,
     },
 }
 
@@ -416,6 +452,92 @@ fn main() -> Result<()> {
                     f.path
                 );
             }
+        }
+        Commands::Clean {
+            action,
+            list,
+            dry_run,
+            execute,
+            yes,
+            path,
+            keep,
+            permanent,
+        } => {
+            if list || action.is_none() {
+                println!(
+                    "{:<24} {:<12} {:<10} {:<6} Description",
+                    "Action", "Niveau", "Réversible", "Root"
+                );
+                for spec in list_catalog() {
+                    println!(
+                        "{:<24} {:<12} {:<10} {:<6} {}",
+                        spec.id_str,
+                        spec.safety.label_fr(),
+                        if spec.reversible { "Oui" } else { "Non" },
+                        if spec.requires_root { "Oui" } else { "Non" },
+                        spec.description
+                    );
+                }
+                return Ok(());
+            }
+
+            let action_id = action.expect("vérifié ci-dessus");
+            let req = CleanupRequest {
+                action_id,
+                path,
+                keep_count: keep,
+                permanent,
+            };
+            let pacman = load_pacman_fast(&idx_paths);
+            let sim = simulate_action(&req, &pacman)?;
+
+            println!("Action   : {} [{}]", sim.title, sim.safety.label_fr());
+            println!("Commande : {}", sim.exact_command);
+            println!(
+                "Gain est.: {} | Réversible : {} | Root requis : {}",
+                format_bytes(sim.estimated_bytes),
+                if sim.reversible { "Oui" } else { "Non" },
+                if sim.requires_root { "Oui" } else { "Non" },
+            );
+            if !sim.details.trim().is_empty() {
+                println!("Détails  :\n{}", sim.details.trim());
+            }
+            if let Some(warn) = &sim.active_process_warning {
+                println!("ALERTE   : {warn}");
+            }
+
+            if dry_run || !execute {
+                println!("\n(Simulation uniquement — ajoutez `--execute` pour appliquer)");
+                return Ok(());
+            }
+
+            if !yes {
+                use std::io::Write;
+                print!("\nConfirmer l'exécution ? [o/N] ");
+                std::io::stdout().flush()?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                let a = answer.trim().to_lowercase();
+                if a != "o" && a != "oui" && a != "y" && a != "yes" {
+                    println!("Annulé.");
+                    return Ok(());
+                }
+            }
+
+            let res = if sim.requires_root && unsafe { libc::geteuid() } != 0 {
+                let client = HelperClient::connect(false)?;
+                client.execute(&req)?
+            } else {
+                let log = ActionLog::default_user();
+                execute_action(&req, &pacman, &log)?
+            };
+
+            println!(
+                "\nRésultat : {} ({} libérés)\n{}",
+                if res.success { "Succès" } else { "Échec" },
+                format_bytes(res.bytes_freed),
+                res.message
+            );
         }
     }
 

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 cendre-core = { path = "../cendre-core" }
+cendre-helper = { path = "../cendre-helper" }
 cendre-index = { path = "../cendre-index" }
 cendre-sources = { path = "../cendre-sources" }
 chrono.workspace = true

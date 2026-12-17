@@ -6,17 +6,22 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use cendre_core::{NodeId, ScanOptions, ScanProgress, ScanTree, format_bytes, scan};
+use cendre_helper::HelperClient;
 use cendre_index::{
     HistoryStore, IndexPaths, load_attribution_cache, load_pacman_cache, load_snapshot,
     save_attribution_cache, save_snapshot,
 };
 use cendre_sources::{
-    AttributionReport, DetectorContext, PacmanDb, SourceFinding, SystemCommandRunner, XdgResolver,
-    attribute_tree, run_all_detectors,
+    ActionLog, ActionLogEntry, AttributionReport, CleanupRequest, DetectorContext, DryRunResult,
+    PacmanDb, SourceFinding, SystemCommandRunner, XdgResolver, attribute_tree, execute_action,
+    run_all_detectors, simulate_action,
 };
 use egui::RichText;
 
-use crate::theme::{ACCENT_EMBER, BG_PANEL, TEXT_MUTED, apply_cendre_theme};
+use crate::theme::{
+    ACCENT_EMBER, BG_DARK, BG_PANEL, DANGER_RED, OK_GREEN, TEXT_MUTED, WARN_YELLOW,
+    apply_cendre_theme,
+};
 use crate::views::growth::{GrowthViewState, draw_growth_view};
 use crate::views::live::draw_live_view;
 use crate::views::programs::{ProgramsViewState, draw_programs_view};
@@ -43,6 +48,13 @@ struct ScanHandle {
     rx: mpsc::Receiver<ScanCompleted>,
 }
 
+struct PendingCleanup {
+    request: CleanupRequest,
+    dry_run: DryRunResult,
+    permanent_override: bool,
+    status_message: Option<String>,
+}
+
 pub struct CendreApp {
     root_input: String,
     active_tab: ActiveTab,
@@ -52,6 +64,10 @@ pub struct CendreApp {
     last_error: Option<String>,
     scan_handle: Option<ScanHandle>,
     index_paths: IndexPaths,
+    helper_available: bool,
+    show_action_log: bool,
+    recent_logs: Vec<ActionLogEntry>,
+    pending_cleanup: Option<PendingCleanup>,
     sources_state: SourcesViewState,
     programs_state: ProgramsViewState,
     tree_state: TreeViewState,
@@ -66,6 +82,9 @@ impl CendreApp {
             .unwrap_or_else(|| PathBuf::from("/"));
 
         let index_paths = IndexPaths::default_user();
+        let helper_available = HelperClient::is_system_available();
+        let recent_logs = ActionLog::default_user().read_recent(30);
+
         let mut app = Self {
             root_input: default_root.to_string_lossy().into_owned(),
             active_tab: ActiveTab::Sources,
@@ -75,13 +94,16 @@ impl CendreApp {
             last_error: None,
             scan_handle: None,
             index_paths,
+            helper_available,
+            show_action_log: false,
+            recent_logs,
+            pending_cleanup: None,
             sources_state: SourcesViewState::default(),
             programs_state: ProgramsViewState::default(),
             tree_state: TreeViewState::default(),
             growth_state: GrowthViewState::default(),
         };
 
-        // Rechargement instantané du dernier instantané (< 300 ms), puis rescan en arrière-plan.
         app.try_load_cached(&default_root);
         app.refresh_growth_state(&default_root);
         app.start_scan();
@@ -145,7 +167,8 @@ impl CendreApp {
         std::thread::spawn(move || {
             let opts = ScanOptions::new(path.clone());
             let pacman = if idx_paths.pacman_cache_path.exists() {
-                load_pacman_cache(&idx_paths.pacman_cache_path).unwrap_or_else(|_| PacmanDb::load_default())
+                load_pacman_cache(&idx_paths.pacman_cache_path)
+                    .unwrap_or_else(|_| PacmanDb::load_default())
             } else {
                 PacmanDb::load_default()
             };
@@ -200,6 +223,113 @@ impl CendreApp {
         self.scan_handle = Some(ScanHandle { progress, rx });
     }
 
+    fn open_cleanup_modal(&mut self, req: CleanupRequest) {
+        let pacman = PacmanDb::load_default();
+        match simulate_action(&req, &pacman) {
+            Ok(dry_run) => {
+                self.pending_cleanup = Some(PendingCleanup {
+                    permanent_override: req.permanent,
+                    request: req,
+                    dry_run,
+                    status_message: None,
+                });
+            }
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn draw_cleanup_modal(&mut self, ctx: &egui::Context) {
+        let Some(mut pending) = self.pending_cleanup.take() else {
+            return;
+        };
+
+        let mut keep_open = true;
+        egui::Window::new(format!("Confirmation — {}", pending.dry_run.title))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(480.0);
+                ui.label(format!(
+                    "Niveau : {} | Gain estimé : {} | Réversible : {}",
+                    pending.dry_run.safety.label_fr(),
+                    format_bytes(pending.dry_run.estimated_bytes),
+                    if pending.dry_run.reversible && !pending.permanent_override {
+                        "Oui (corbeille)"
+                    } else {
+                        "Non"
+                    }
+                ));
+                ui.add_space(6.0);
+                ui.label(RichText::new("Commande exacte :").strong());
+                ui.code(&pending.dry_run.exact_command);
+
+                if !pending.dry_run.details.trim().is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&pending.dry_run.details).small().color(TEXT_MUTED));
+                }
+
+                if let Some(warn) = &pending.dry_run.active_process_warning {
+                    ui.add_space(6.0);
+                    ui.colored_label(DANGER_RED, warn);
+                }
+
+                if pending.request.action_id == "move_to_trash"
+                    || pending.request.action_id == "user_cache_trash"
+                {
+                    ui.checkbox(
+                        &mut pending.permanent_override,
+                        "Suppression définitive (contourne la corbeille XDG)",
+                    );
+                    pending.request.permanent = pending.permanent_override;
+                }
+
+                if let Some(msg) = &pending.status_message {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(msg).color(WARN_YELLOW));
+                }
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Annuler").clicked() {
+                        keep_open = false;
+                    }
+                    let can_run = pending.dry_run.active_process_warning.is_none();
+                    if ui
+                        .add_enabled(can_run, egui::Button::new("Exécuter"))
+                        .clicked()
+                    {
+                        let res = if pending.dry_run.requires_root {
+                            HelperClient::connect(false)
+                                .and_then(|c| c.execute(&pending.request))
+                        } else {
+                            let pacman = PacmanDb::load_default();
+                            let log = ActionLog::default_user();
+                            execute_action(&pending.request, &pacman, &log)
+                        };
+
+                        match res {
+                            Ok(exec_res) => {
+                                self.recent_logs = ActionLog::default_user().read_recent(30);
+                                self.tree_state.trash_feedback = Some(exec_res.message);
+                                keep_open = false;
+                                self.start_scan();
+                            }
+                            Err(err) => {
+                                pending.status_message = Some(format!("Erreur : {err}"));
+                            }
+                        }
+                    }
+                });
+            });
+
+        if keep_open {
+            self.pending_cleanup = Some(pending);
+        }
+    }
+
     fn poll_scan(&mut self, ctx: &egui::Context) {
         let Some(handle) = &self.scan_handle else {
             return;
@@ -232,6 +362,7 @@ impl eframe::App for CendreApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_scan(&ctx);
+        self.draw_cleanup_modal(&ctx);
 
         egui::Panel::top("cendre_topbar").show(ui, |ui| {
             ui.add_space(4.0);
@@ -262,8 +393,22 @@ impl eframe::App for CendreApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Journal").clicked() {
+                        self.show_action_log = !self.show_action_log;
+                        if self.show_action_log {
+                            self.recent_logs = ActionLog::default_user().read_recent(30);
+                        }
+                    }
+                    ui.colored_label(
+                        if self.helper_available { OK_GREEN } else { TEXT_MUTED },
+                        if self.helper_available {
+                            "Helper D-Bus : actif"
+                        } else {
+                            "Helper D-Bus : inactif"
+                        },
+                    );
                     ui.label(
-                        RichText::new("Doublons : utiliser czkawka-gui")
+                        RichText::new("Doublons : czkawka-gui")
                             .small()
                             .color(TEXT_MUTED),
                     );
@@ -302,6 +447,35 @@ impl eframe::App for CendreApp {
             ui.add_space(4.0);
         });
 
+        if self.show_action_log {
+            egui::Panel::right("action_log_panel")
+                .default_size(340.0)
+                .show(ui, |ui| {
+                    ui.heading("Journal des actions");
+                    ui.separator();
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        if self.recent_logs.is_empty() {
+                            ui.label(RichText::new("Aucune action enregistrée.").color(TEXT_MUTED));
+                        }
+                        for entry in &self.recent_logs {
+                            egui::Frame::group(ui.style()).fill(BG_DARK).show(ui, |ui| {
+                                ui.label(RichText::new(&entry.action_id).strong());
+                                ui.label(RichText::new(&entry.timestamp).small().color(TEXT_MUTED));
+                                ui.code(&entry.command);
+                                ui.colored_label(
+                                    if entry.success { OK_GREEN } else { DANGER_RED },
+                                    format!(
+                                        "{} — {}",
+                                        format_bytes(entry.bytes_freed),
+                                        entry.message
+                                    ),
+                                );
+                            });
+                        }
+                    });
+                });
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(BG_PANEL))
             .show(ui, |ui| {
@@ -311,7 +485,11 @@ impl eframe::App for CendreApp {
 
                 match self.active_tab {
                     ActiveTab::Sources => {
-                        draw_sources_view(ui, &self.findings, &mut self.sources_state);
+                        if let Some(req) =
+                            draw_sources_view(ui, &self.findings, &mut self.sources_state)
+                        {
+                            self.open_cleanup_modal(req);
+                        }
                     }
                     ActiveTab::Programs => {
                         draw_programs_view(
@@ -327,7 +505,16 @@ impl eframe::App for CendreApp {
                             .as_ref()
                             .map(|a| a.owner_names.as_slice())
                             .unwrap_or(&empty_owners);
-                        draw_tree_view(ui, self.tree.as_ref(), owners, &mut self.tree_state);
+                        let trash_paths =
+                            draw_tree_view(ui, self.tree.as_ref(), owners, &mut self.tree_state);
+                        if let Some(first_path) = trash_paths.into_iter().next() {
+                            self.open_cleanup_modal(CleanupRequest {
+                                action_id: "move_to_trash".into(),
+                                path: Some(first_path),
+                                keep_count: None,
+                                permanent: false,
+                            });
+                        }
                     }
                     ActiveTab::Growth => {
                         if let Some((old_id, new_id)) =

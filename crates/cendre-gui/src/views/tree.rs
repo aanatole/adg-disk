@@ -1,6 +1,7 @@
 //! Vue 3 : Arborescence virtualisée + marquage style dua + Treemap synchronisé.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use cendre_core::{FileKind, NodeId, ScanTree, format_bytes};
 use egui::RichText;
@@ -29,10 +30,11 @@ pub fn draw_tree_view(
     tree: Option<&ScanTree>,
     owner_names: &[String],
     state: &mut TreeViewState,
-) {
+) -> Vec<PathBuf> {
+    let mut trash_requests = Vec::new();
     let Some(tree) = tree else {
         ui.label(RichText::new("Lancez un scan pour explorer l'arborescence.").color(TEXT_MUTED));
-        return;
+        return trash_requests;
     };
 
     if tree.get(state.current_dir).is_none() {
@@ -60,6 +62,13 @@ pub fn draw_tree_view(
                     .filter_map(|&id| tree.get(id))
                     .map(|n| n.allocated_bytes)
                     .sum();
+                if ui.button("Mettre à la corbeille").clicked() {
+                    trash_requests = state
+                        .marked_nodes
+                        .iter()
+                        .map(|&id| tree.node_path(id))
+                        .collect();
+                }
                 if ui.button("Effacer sélection").clicked() {
                     state.marked_nodes.clear();
                 }
@@ -151,4 +160,6 @@ pub fn draw_tree_view(
             TreemapAction::None => {}
         }
     });
+
+    trash_requests
 }

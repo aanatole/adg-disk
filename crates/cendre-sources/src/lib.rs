@@ -1,12 +1,18 @@
 //! Détecteurs de sources Arch Linux, base pacman et attribution par programme en 5 couches.
 
 pub mod attribution;
+pub mod cleanup;
 pub mod detectors;
 pub mod markers;
 pub mod pacman;
 pub mod xdg;
 
 pub use attribution::{AttributionReport, OwnerLayer, ProgramUsage, attribute_tree};
+pub use cleanup::{
+    ActionLog, ActionLogEntry, CleanupActionId, CleanupActionSpec, CleanupRequest, DryRunResult,
+    ExecutionResult, SafetyLevel, execute_action, is_process_running, is_protected_path,
+    list_catalog, move_to_xdg_trash, simulate_action,
+};
 pub use detectors::{
     CommandOutput, CommandRunner, DetectorContext, SourceCategory, SourceDetailItem,
     SourceDetector, SourceFinding, SystemCommandRunner, run_all_detectors,
