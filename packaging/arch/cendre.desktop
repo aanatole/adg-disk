@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cendre
+GenericName=Analyseur de stockage Arch
+Comment=Analyseur de stockage avec attribution par programme et nettoyage sûr
+Exec=cendre-gui
+Icon=drive-harddisk
+Terminal=false
+Categories=System;Utility;Filesystem;
+Keywords=disk;storage;arch;pacman;cleanup;

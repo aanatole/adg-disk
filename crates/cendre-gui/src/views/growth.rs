@@ -4,7 +4,9 @@ use cendre_core::{format_bytes, format_signed_bytes};
 use cendre_index::{GrowthSummary, ScanRecord};
 use egui::{Color32, Pos2, RichText, Stroke, Vec2};
 
-use crate::theme::{ACCENT_EMBER, BG_DARK, BG_PANEL, DANGER_RED, OK_GREEN, TEXT_MUTED, palette_color};
+use crate::theme::{
+    ACCENT_EMBER, BG_DARK, BG_PANEL, DANGER_RED, OK_GREEN, TEXT_MUTED, palette_color,
+};
 
 #[derive(Default)]
 pub struct GrowthViewState {
@@ -50,7 +52,10 @@ pub fn draw_growth_view(ui: &mut egui::Ui, state: &mut GrowthViewState) -> Optio
             .selected_text(scan_label(&state.scans[state.selected_old_idx]))
             .show_ui(ui, |ui| {
                 for (i, s) in state.scans.iter().enumerate() {
-                    if ui.selectable_value(&mut state.selected_old_idx, i, scan_label(s)).changed() {
+                    if ui
+                        .selectable_value(&mut state.selected_old_idx, i, scan_label(s))
+                        .changed()
+                    {
                         reload_pair = Some((
                             state.scans[state.selected_old_idx].scan_id,
                             state.scans[state.selected_new_idx].scan_id,
@@ -63,7 +68,10 @@ pub fn draw_growth_view(ui: &mut egui::Ui, state: &mut GrowthViewState) -> Optio
             .selected_text(scan_label(&state.scans[state.selected_new_idx]))
             .show_ui(ui, |ui| {
                 for (i, s) in state.scans.iter().enumerate() {
-                    if ui.selectable_value(&mut state.selected_new_idx, i, scan_label(s)).changed() {
+                    if ui
+                        .selectable_value(&mut state.selected_new_idx, i, scan_label(s))
+                        .changed()
+                    {
                         reload_pair = Some((
                             state.scans[state.selected_old_idx].scan_id,
                             state.scans[state.selected_new_idx].scan_id,
@@ -152,56 +160,62 @@ fn scan_label(s: &ScanRecord) -> String {
     let dt = chrono::DateTime::from_timestamp(s.timestamp, 0)
         .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_else(|| s.timestamp.to_string());
-    format!("#{} ({dt}) — {}", s.scan_id, format_bytes(s.total_allocated))
+    format!(
+        "#{} ({dt}) — {}",
+        s.scan_id,
+        format_bytes(s.total_allocated)
+    )
 }
 
 fn draw_timeseries_chart(ui: &mut egui::Ui, series: &[(String, Vec<(i64, u64)>)]) {
-    egui::Frame::group(ui.style()).fill(BG_PANEL).show(ui, |ui| {
-        ui.label(RichText::new("Évolution des principaux propriétaires").strong());
-        let width = ui.available_width().max(300.0);
-        let (_, painter) = ui.allocate_painter(Vec2::new(width, 140.0), egui::Sense::hover());
-        let rect = painter.clip_rect().shrink(8.0);
-        painter.rect_filled(rect, 4.0, BG_DARK);
+    egui::Frame::group(ui.style())
+        .fill(BG_PANEL)
+        .show(ui, |ui| {
+            ui.label(RichText::new("Évolution des principaux propriétaires").strong());
+            let width = ui.available_width().max(300.0);
+            let (_, painter) = ui.allocate_painter(Vec2::new(width, 140.0), egui::Sense::hover());
+            let rect = painter.clip_rect().shrink(8.0);
+            painter.rect_filled(rect, 4.0, BG_DARK);
 
-        let mut min_t = i64::MAX;
-        let mut max_t = i64::MIN;
-        let mut max_y = 1u64;
-        for (_, pts) in series {
-            for &(t, y) in pts {
-                min_t = min_t.min(t);
-                max_t = max_t.max(t);
-                max_y = max_y.max(y);
+            let mut min_t = i64::MAX;
+            let mut max_t = i64::MIN;
+            let mut max_y = 1u64;
+            for (_, pts) in series {
+                for &(t, y) in pts {
+                    min_t = min_t.min(t);
+                    max_t = max_t.max(t);
+                    max_y = max_y.max(y);
+                }
             }
-        }
-        let span_t = (max_t - min_t).max(1) as f32;
+            let span_t = (max_t - min_t).max(1) as f32;
 
-        for (idx, (_, pts)) in series.iter().enumerate() {
-            if pts.len() < 2 {
-                continue;
+            for (idx, (_, pts)) in series.iter().enumerate() {
+                if pts.len() < 2 {
+                    continue;
+                }
+                let col = palette_color(idx as u32);
+                let screen_pts: Vec<Pos2> = pts
+                    .iter()
+                    .map(|&(t, y)| {
+                        let x = rect.min.x + ((t - min_t) as f32 / span_t) * rect.width();
+                        let y_norm = y as f32 / max_y as f32;
+                        let py = rect.max.y - y_norm * (rect.height() - 10.0) - 5.0;
+                        Pos2::new(x, py)
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(screen_pts, Stroke::new(2.0, col)));
             }
-            let col = palette_color(idx as u32);
-            let screen_pts: Vec<Pos2> = pts
-                .iter()
-                .map(|&(t, y)| {
-                    let x = rect.min.x + ((t - min_t) as f32 / span_t) * rect.width();
-                    let y_norm = y as f32 / max_y as f32;
-                    let py = rect.max.y - y_norm * (rect.height() - 10.0) - 5.0;
-                    Pos2::new(x, py)
-                })
-                .collect();
-            painter.add(egui::Shape::line(screen_pts, Stroke::new(2.0, col)));
-        }
 
-        ui.horizontal_wrapped(|ui| {
-            for (idx, (name, pts)) in series.iter().enumerate() {
-                let last = pts.last().map(|p| p.1).unwrap_or(0);
-                ui.colored_label(
-                    palette_color(idx as u32),
-                    format!("● {name} ({})", format_bytes(last)),
-                );
-            }
-            let _ = ACCENT_EMBER;
-            let _ = Color32::WHITE;
+            ui.horizontal_wrapped(|ui| {
+                for (idx, (name, pts)) in series.iter().enumerate() {
+                    let last = pts.last().map(|p| p.1).unwrap_or(0);
+                    ui.colored_label(
+                        palette_color(idx as u32),
+                        format!("● {name} ({})", format_bytes(last)),
+                    );
+                }
+                let _ = ACCENT_EMBER;
+                let _ = Color32::WHITE;
+            });
         });
-    });
 }

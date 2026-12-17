@@ -281,7 +281,12 @@ fn process_dir_statx(
     let fd = match openat(CWD, dir_path, open_flags, Mode::empty()) {
         Ok(fd) => fd,
         Err(err) => {
-            record_error(tree_mutex, dir_path.to_path_buf(), err.to_string(), progress);
+            record_error(
+                tree_mutex,
+                dir_path.to_path_buf(),
+                err.to_string(),
+                progress,
+            );
             return;
         }
     };
@@ -295,7 +300,12 @@ fn process_dir_statx(
         let entry = match entry_res {
             Ok(e) => e,
             Err(err) => {
-                record_error(tree_mutex, dir_path.to_path_buf(), err.to_string(), progress);
+                record_error(
+                    tree_mutex,
+                    dir_path.to_path_buf(),
+                    err.to_string(),
+                    progress,
+                );
                 break;
             }
         };
@@ -374,7 +384,10 @@ fn commit_entries(
         if item.kind == FileKind::Directory {
             let child_name = String::from_utf8_lossy(&item.name);
             let child_path = dir_path.join(child_name.as_ref());
-            if options.exclude_paths.iter().any(|ex| child_path.starts_with(ex))
+            if options
+                .exclude_paths
+                .iter()
+                .any(|ex| child_path.starts_with(ex))
                 || mounts.should_skip_dir(
                     &child_path,
                     root_mount,
@@ -752,7 +765,10 @@ mod tests {
             let tree = scan(&opts, None).unwrap();
             let root_node = tree.get(NodeId::ROOT).unwrap();
 
-            assert_eq!(tree.hardlinks_deduped, 1, "lien dur compté une fois ({backend:?})");
+            assert_eq!(
+                tree.hardlinks_deduped, 1,
+                "lien dur compté une fois ({backend:?})"
+            );
             assert!(
                 root_node.allocated_bytes < root_node.apparent_bytes,
                 "fichier creux : alloué ({}) < apparent ({})",
@@ -784,12 +800,7 @@ mod tests {
             .output()
             .unwrap();
         let du_str = String::from_utf8_lossy(&du_out.stdout);
-        let du_bytes: u64 = du_str
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let du_bytes: u64 = du_str.split_whitespace().next().unwrap().parse().unwrap();
 
         let opts = ScanOptions::new(dir.path().to_path_buf());
         let tree = scan(&opts, None).unwrap();

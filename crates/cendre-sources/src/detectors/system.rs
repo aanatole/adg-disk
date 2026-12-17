@@ -59,7 +59,9 @@ impl SourceDetector for SystemdJournalDetector {
             action_id: Some("journal_vacuum".to_string()),
             confidence: Confidence::Certain,
             requires_root: true,
-            notes: Some("Plafond durable via SystemMaxUse= dans /etc/systemd/journald.conf".to_string()),
+            notes: Some(
+                "Plafond durable via SystemMaxUse= dans /etc/systemd/journald.conf".to_string(),
+            ),
         })
     }
 }
@@ -202,7 +204,10 @@ pub fn parse_btrfs_qgroup_show(output: &str) -> Vec<QgroupEntry> {
         let Ok(exclusive) = cols[2].parse::<u64>() else {
             continue;
         };
-        let path = cols.get(3).filter(|s| s.starts_with('/')).map(|s| (*s).to_string());
+        let path = cols
+            .get(3)
+            .filter(|s| s.starts_with('/'))
+            .map(|s| (*s).to_string());
         entries.push(QgroupEntry {
             qgroupid: cols[0].to_string(),
             referenced,
@@ -239,10 +244,10 @@ impl SourceDetector for BtrfsSnapshotsDetector {
         let mut total_referenced = 0u64;
         let mut quotas_disabled = false;
 
-        if let Some(out) = ctx
-            .runner
-            .run("btrfs", &["qgroup", "show", "--raw", ctx.root.to_str().unwrap_or("/")])
-        {
+        if let Some(out) = ctx.runner.run(
+            "btrfs",
+            &["qgroup", "show", "--raw", ctx.root.to_str().unwrap_or("/")],
+        ) {
             if out.success() {
                 for q in parse_btrfs_qgroup_show(&out.stdout) {
                     if q.qgroupid.starts_with("0/") {

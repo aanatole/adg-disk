@@ -61,8 +61,14 @@ impl SourceDetector for FlatpakDetector {
 
     fn detect(&self, ctx: &DetectorContext<'_>) -> Option<SourceFinding> {
         let candidates = vec![
-            ("Système (/var/lib/flatpak)", ctx.sys_path("/var/lib/flatpak")),
-            ("Utilisateur (~/.local/share/flatpak)", ctx.home.join(".local/share/flatpak")),
+            (
+                "Système (/var/lib/flatpak)",
+                ctx.sys_path("/var/lib/flatpak"),
+            ),
+            (
+                "Utilisateur (~/.local/share/flatpak)",
+                ctx.home.join(".local/share/flatpak"),
+            ),
         ];
 
         let var_app = ctx.home.join(".var/app");
@@ -210,8 +216,12 @@ fn query_docker_socket(sock_path: &PathBuf) -> Option<String> {
         return None;
     }
     let mut stream = UnixStream::connect(sock_path).ok()?;
-    stream.set_read_timeout(Some(Duration::from_millis(800))).ok()?;
-    stream.set_write_timeout(Some(Duration::from_millis(800))).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(800)))
+        .ok()?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(800)))
+        .ok()?;
     stream
         .write_all(b"GET /system/df HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .ok()?;
@@ -462,7 +472,9 @@ impl SourceDetector for VirtualMachinesDetector {
             action_id: Some("qcow2_compact".to_string()),
             confidence: Confidence::Certain,
             requires_root: false,
-            notes: Some("Images creuses : taille allouée différente de la taille apparente".to_string()),
+            notes: Some(
+                "Images creuses : taille allouée différente de la taille apparente".to_string(),
+            ),
         })
     }
 }
@@ -573,9 +585,21 @@ mod tests {
 
         assert!(BrowsersDetector.detect(&ctx).unwrap().allocated_bytes >= 16 * 1024);
         assert!(FlatpakDetector.detect(&ctx).unwrap().allocated_bytes >= 16 * 1024);
-        assert_eq!(DockerDetector.detect(&ctx).unwrap().allocated_bytes, 3_000_000_000);
-        assert_eq!(PodmanDetector.detect(&ctx).unwrap().allocated_bytes, 1024 * 1024 * 1024);
-        assert!(VirtualMachinesDetector.detect(&ctx).unwrap().allocated_bytes >= 16 * 1024);
+        assert_eq!(
+            DockerDetector.detect(&ctx).unwrap().allocated_bytes,
+            3_000_000_000
+        );
+        assert_eq!(
+            PodmanDetector.detect(&ctx).unwrap().allocated_bytes,
+            1024 * 1024 * 1024
+        );
+        assert!(
+            VirtualMachinesDetector
+                .detect(&ctx)
+                .unwrap()
+                .allocated_bytes
+                >= 16 * 1024
+        );
         assert!(TrashDetector.detect(&ctx).unwrap().allocated_bytes >= 32 * 1024);
     }
 }

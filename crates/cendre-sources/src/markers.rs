@@ -102,8 +102,8 @@ pub fn detect_project_marker(dir: &Path) -> Option<ProjectMarker> {
     }
 
     if dir.join("Cargo.toml").is_file() {
-        let proj =
-            parse_cargo_package_name(&dir.join("Cargo.toml")).unwrap_or_else(|| dir_name.to_string());
+        let proj = parse_cargo_package_name(&dir.join("Cargo.toml"))
+            .unwrap_or_else(|| dir_name.to_string());
         return Some(ProjectMarker {
             tool: "cargo".to_string(),
             project_name: proj.clone(),

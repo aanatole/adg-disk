@@ -97,7 +97,8 @@ impl FanotifyWatcher {
 
         let c_path = CString::new(self.watch_path.to_string_lossy().as_bytes())
             .context("chemin watch invalide")?;
-        let mask = FAN_CREATE | FAN_MODIFY | FAN_CLOSE_WRITE | FAN_DELETE | FAN_MOVED_TO | FAN_MOVED_FROM;
+        let mask =
+            FAN_CREATE | FAN_MODIFY | FAN_CLOSE_WRITE | FAN_DELETE | FAN_MOVED_TO | FAN_MOVED_FROM;
         let mark_rc = unsafe {
             libc::fanotify_mark(
                 fan_fd.as_raw_fd(),
@@ -127,13 +128,7 @@ impl FanotifyWatcher {
         tracing::info!("Démon fanotify actif sur {}", self.watch_path.display());
 
         while !self.stop_flag.load(Ordering::Relaxed) {
-            let n = unsafe {
-                libc::read(
-                    fan_fd.as_raw_fd(),
-                    buf.as_mut_ptr().cast(),
-                    buf.len(),
-                )
-            };
+            let n = unsafe { libc::read(fan_fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
             if n < 0 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::EAGAIN) {
@@ -243,9 +238,7 @@ pub fn parse_fanotify_buffer(buf: &[u8]) -> Vec<RawFanotifyRecord> {
         let hdr_size = std::mem::size_of::<FanotifyEventInfoHeader>();
         while info_off + hdr_size <= offset + event_len {
             let hdr = unsafe {
-                std::ptr::read_unaligned(
-                    buf[info_off..].as_ptr().cast::<FanotifyEventInfoHeader>(),
-                )
+                std::ptr::read_unaligned(buf[info_off..].as_ptr().cast::<FanotifyEventInfoHeader>())
             };
             let info_len = hdr.len as usize;
             if info_len < hdr_size || info_off + info_len > offset + event_len {
@@ -269,9 +262,8 @@ pub fn parse_fanotify_buffer(buf: &[u8]) -> Vec<RawFanotifyRecord> {
                         if let Some(nul) = name_slice.iter().position(|&b| b == 0)
                             && nul > 0
                         {
-                            file_name = Some(
-                                String::from_utf8_lossy(&name_slice[..nul]).into_owned(),
-                            );
+                            file_name =
+                                Some(String::from_utf8_lossy(&name_slice[..nul]).into_owned());
                         }
                     }
                 }

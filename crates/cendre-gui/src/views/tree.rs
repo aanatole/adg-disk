@@ -43,14 +43,18 @@ pub fn draw_tree_view(
 
     // Fil d'Ariane + barre d'actions sur sélection
     ui.horizontal(|ui| {
-        if state.current_dir != NodeId::ROOT && ui.button("⬆ Parent").clicked()
+        if state.current_dir != NodeId::ROOT
+            && ui.button("⬆ Parent").clicked()
             && let Some(node) = tree.get(state.current_dir)
             && node.parent != NodeId::NONE.0
         {
             state.current_dir = NodeId(node.parent);
         }
 
-        let path_str = tree.node_path(state.current_dir).to_string_lossy().into_owned();
+        let path_str = tree
+            .node_path(state.current_dir)
+            .to_string_lossy()
+            .into_owned();
         ui.label(RichText::new(path_str).strong().color(ACCENT_EMBER));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -134,7 +138,8 @@ pub fn draw_tree_view(
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let pct = node.allocated_bytes as f64 / parent_alloc * 100.0;
+                                        let pct =
+                                            node.allocated_bytes as f64 / parent_alloc * 100.0;
                                         ui.label(format!(
                                             "{:>9} ({:>4.1}%)",
                                             format_bytes(node.allocated_bytes),

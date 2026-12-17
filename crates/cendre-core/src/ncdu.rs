@@ -18,7 +18,11 @@ pub fn export_ncdu_json<W: Write>(tree: &ScanTree, mut writer: W) -> Result<()> 
     let root_val = if tree.nodes.is_empty() {
         Value::Null
     } else {
-        node_to_ncdu_value(tree, NodeId::ROOT, Some(tree.root_path.to_string_lossy().as_ref()))
+        node_to_ncdu_value(
+            tree,
+            NodeId::ROOT,
+            Some(tree.root_path.to_string_lossy().as_ref()),
+        )
     };
     let payload = json!([1, 0, meta, root_val]);
     serde_json::to_writer(&mut writer, &payload).context("écriture JSON ncdu")?;
@@ -67,10 +71,9 @@ pub fn import_ncdu_json(json_str: &str) -> Result<ScanTree> {
 
     let root_entry = &arr[3];
     let root_name = match root_entry {
-        Value::Array(items) if !items.is_empty() => items[0]
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("/"),
+        Value::Array(items) if !items.is_empty() => {
+            items[0].get("name").and_then(|v| v.as_str()).unwrap_or("/")
+        }
         _ => bail!("racine ncdu absente"),
     };
 
@@ -92,11 +95,9 @@ fn parse_ncdu_children(tree: &mut ScanTree, dir_id: NodeId, val: &Value) -> Resu
     for item in items.iter().skip(1) {
         match item {
             Value::Array(sub) if !sub.is_empty() => {
-                let name = sub[0]
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("?");
-                let child_id = tree.add_child(dir_id, name.as_bytes(), FileKind::Directory, 0, 0, 0);
+                let name = sub[0].get("name").and_then(|v| v.as_str()).unwrap_or("?");
+                let child_id =
+                    tree.add_child(dir_id, name.as_bytes(), FileKind::Directory, 0, 0, 0);
                 parse_ncdu_children(tree, child_id, item)?;
                 let child_node = tree.nodes[child_id.0 as usize];
                 sum_alloc = sum_alloc.saturating_add(child_node.allocated_bytes);

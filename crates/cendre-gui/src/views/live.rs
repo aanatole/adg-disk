@@ -104,11 +104,13 @@ pub fn draw_live_view(ui: &mut egui::Ui, state: &mut LiveViewState) {
                                                 format_rate(cg.write_bytes_per_sec),
                                                 format_rate(cg.read_bytes_per_sec)
                                             ))
-                                            .color(if cg.write_bytes_per_sec > 0 {
-                                                ACCENT_EMBER
-                                            } else {
-                                                TEXT_MUTED
-                                            }),
+                                            .color(
+                                                if cg.write_bytes_per_sec > 0 {
+                                                    ACCENT_EMBER
+                                                } else {
+                                                    TEXT_MUTED
+                                                },
+                                            ),
                                         );
                                     },
                                 );
@@ -181,7 +183,9 @@ pub fn draw_live_view(ui: &mut egui::Ui, state: &mut LiveViewState) {
                     .max_height(180.0)
                     .show(ui, |ui| {
                         if state.open_deleted.files.is_empty() {
-                            ui.label(RichText::new("Aucun fichier fantôme détecté.").color(TEXT_MUTED));
+                            ui.label(
+                                RichText::new("Aucun fichier fantôme détecté.").color(TEXT_MUTED),
+                            );
                         }
                         for f in state.open_deleted.files.iter().take(25) {
                             ui.label(format!(

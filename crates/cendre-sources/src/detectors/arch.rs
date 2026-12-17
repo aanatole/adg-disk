@@ -133,8 +133,11 @@ mod tests {
         let home = tmp.path().join("home");
         let pkg_cache = root.join("var/cache/pacman/pkg");
         fs::create_dir_all(&pkg_cache).unwrap();
-        fs::write(pkg_cache.join("linux-7.3.9-1-x86_64.pkg.tar.zst"), vec![9u8; 32 * 1024])
-            .unwrap();
+        fs::write(
+            pkg_cache.join("linux-7.3.9-1-x86_64.pkg.tar.zst"),
+            vec![9u8; 32 * 1024],
+        )
+        .unwrap();
 
         let paru = home.join(".cache/paru/clone");
         fs::create_dir_all(&paru).unwrap();

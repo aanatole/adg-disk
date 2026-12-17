@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.cendre.Helper
+Exec=/usr/lib/cendre/cendre-helper --system
+User=root
+SystemdService=cendre-helper.service

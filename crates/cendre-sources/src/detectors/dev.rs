@@ -24,7 +24,8 @@ impl SourceDetector for CargoTargetsDetector {
         for dir in ctx.find_dirs_matching(|p| {
             p.file_name().and_then(|n| n.to_str()) == Some("target")
                 && (p.join("CACHEDIR.TAG").is_file()
-                    || p.parent().is_some_and(|par| par.join("Cargo.toml").is_file()))
+                    || p.parent()
+                        .is_some_and(|par| par.join("Cargo.toml").is_file()))
         }) {
             target_dirs.insert(dir);
         }
@@ -97,12 +98,7 @@ impl SourceDetector for CargoTargetsDetector {
     }
 }
 
-fn scan_for_cargo_targets(
-    dir: &Path,
-    depth: usize,
-    max_depth: usize,
-    out: &mut HashSet<PathBuf>,
-) {
+fn scan_for_cargo_targets(dir: &Path, depth: usize, max_depth: usize, out: &mut HashSet<PathBuf>) {
     if depth > max_depth {
         return;
     }

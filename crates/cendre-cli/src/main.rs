@@ -223,12 +223,8 @@ fn main() -> Result<()> {
             if save {
                 let pacman = load_pacman_fast(&idx_paths);
                 let runner = SystemCommandRunner;
-                let ctx = DetectorContext::system(
-                    tree.root_path.clone(),
-                    &pacman,
-                    Some(&tree),
-                    &runner,
-                );
+                let ctx =
+                    DetectorContext::system(tree.root_path.clone(), &pacman, Some(&tree), &runner);
                 let findings = run_all_detectors(&ctx);
                 let home = ctx.home.clone();
                 let xdg = XdgResolver::load(&home, &pacman);
@@ -336,12 +332,8 @@ fn main() -> Result<()> {
                 let mut tree = scan(&opts, None)?;
                 let pacman = load_pacman_fast(&idx_paths);
                 let runner = SystemCommandRunner;
-                let ctx = DetectorContext::system(
-                    tree.root_path.clone(),
-                    &pacman,
-                    Some(&tree),
-                    &runner,
-                );
+                let ctx =
+                    DetectorContext::system(tree.root_path.clone(), &pacman, Some(&tree), &runner);
                 let findings = run_all_detectors(&ctx);
                 let home = ctx.home.clone();
                 let xdg = XdgResolver::load(&home, &pacman);
@@ -594,10 +586,7 @@ fn main() -> Result<()> {
                     println!("Événements fanotify récents :");
                     for ev in events.iter().take(10) {
                         last_seq = last_seq.max(ev.seq);
-                        println!(
-                            "  [{}] {} ({}) -> {}",
-                            ev.kind, ev.comm, ev.owner, ev.path
-                        );
+                        println!("  [{}] {} ({}) -> {}", ev.kind, ev.comm, ev.owner, ev.path);
                     }
                 }
                 println!();

@@ -15,6 +15,4 @@ pub use mounts::{MountEntry, MountTable, parse_mountinfo};
 pub use ncdu::{export_ncdu_json, import_ncdu_json};
 pub use open_deleted::{OpenDeletedFile, OpenDeletedReport, scan_open_deleted};
 pub use scanner::{ScanOptions, ScanProgress, ScannerBackend, scan};
-pub use tree::{
-    Confidence, DeltaKind, DirSummary, FileKind, Node, NodeId, ScanError, ScanTree,
-};
+pub use tree::{Confidence, DeltaKind, DirSummary, FileKind, Node, NodeId, ScanError, ScanTree};

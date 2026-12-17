@@ -93,10 +93,7 @@ impl HistoryStore {
         let write_txn = self.db.begin_write()?;
         let scan_id = {
             let mut scans = write_txn.open_table(SCANS_TABLE)?;
-            let next_id = scans
-                .last()?
-                .map(|(k, _)| k.value() + 1)
-                .unwrap_or(1);
+            let next_id = scans.last()?.map(|(k, _)| k.value() + 1).unwrap_or(1);
 
             let record = ScanRecord {
                 scan_id: next_id,
@@ -445,12 +442,19 @@ mod tests {
         assert_eq!(growth.owner_diffs[0].owner, "cargo");
         assert_eq!(growth.owner_diffs[0].delta_allocated, 16384);
 
-        let ts = store.owner_timeseries("cargo", Some(Path::new("/data"))).unwrap();
+        let ts = store
+            .owner_timeseries("cargo", Some(Path::new("/data")))
+            .unwrap();
         assert_eq!(ts, vec![(1000, 4096), (2000, 20480)]);
 
-        store.record_observed_creator("/data/foo.iso", "curl").unwrap();
+        store
+            .record_observed_creator("/data/foo.iso", "curl")
+            .unwrap();
         let creators = store.load_observed_creators().unwrap();
-        assert_eq!(creators.get("/data/foo.iso").map(String::as_str), Some("curl"));
+        assert_eq!(
+            creators.get("/data/foo.iso").map(String::as_str),
+            Some("curl")
+        );
 
         assert_eq!(store.prune_old_scans(1).unwrap(), 1);
         assert_eq!(store.list_scans(None).unwrap().len(), 1);

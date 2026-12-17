@@ -155,7 +155,12 @@ pub fn attribute_tree(
         if node.kind != FileKind::Directory
             && let Some(pkg) = pacman.owner_of(&path)
         {
-            direct = Some((pkg.name.clone(), OwnerLayer::Pacman, Confidence::Certain, false));
+            direct = Some((
+                pkg.name.clone(),
+                OwnerLayer::Pacman,
+                Confidence::Certain,
+                false,
+            ));
         }
 
         // Couche 2 : source connue exacte.
@@ -195,7 +200,12 @@ pub fn attribute_tree(
         if direct.is_none()
             && let Some(creator) = observed_creators.get(path.to_string_lossy().as_ref())
         {
-            direct = Some((creator.clone(), OwnerLayer::Observed, Confidence::Observed, false));
+            direct = Some((
+                creator.clone(),
+                OwnerLayer::Observed,
+                Confidence::Observed,
+                false,
+            ));
         }
 
         let (chosen_owner, chosen_layer, chosen_conf) = match direct {
@@ -229,7 +239,10 @@ pub fn attribute_tree(
         let (child_alloc, child_app) = if node.kind == FileKind::Directory {
             tree.children(id).fold((0u64, 0u64), |(a, p), cid| {
                 let cn = tree.nodes[cid.0 as usize];
-                (a.saturating_add(cn.allocated_bytes), p.saturating_add(cn.apparent_bytes))
+                (
+                    a.saturating_add(cn.allocated_bytes),
+                    p.saturating_add(cn.apparent_bytes),
+                )
             })
         } else {
             (0, 0)
@@ -298,7 +311,7 @@ pub fn attribute_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detectors::{SystemCommandRunner, run_all_detectors, DetectorContext};
+    use crate::detectors::{DetectorContext, SystemCommandRunner, run_all_detectors};
     use cendre_core::{ScanOptions, scan};
     use std::fs;
 
@@ -385,8 +398,18 @@ mod tests {
 
         let report = attribute_tree(&mut tree, &db, &findings, &xdg, &observed);
 
-        assert!(report.programs.iter().any(|p| p.name == "mytool" && p.layer == OwnerLayer::Pacman));
-        assert!(report.programs.iter().any(|p| p.name == "cargo" && p.layer == OwnerLayer::KnownSource));
+        assert!(
+            report
+                .programs
+                .iter()
+                .any(|p| p.name == "mytool" && p.layer == OwnerLayer::Pacman)
+        );
+        assert!(
+            report
+                .programs
+                .iter()
+                .any(|p| p.name == "cargo" && p.layer == OwnerLayer::KnownSource)
+        );
         assert!(
             report
                 .programs
@@ -399,10 +422,18 @@ mod tests {
                 .iter()
                 .any(|p| p.name == "mesa" && p.layer == OwnerLayer::Xdg)
         );
-        assert!(report.programs.iter().any(|p| p.name == "yt-dlp" && p.layer == OwnerLayer::Observed));
+        assert!(
+            report
+                .programs
+                .iter()
+                .any(|p| p.name == "yt-dlp" && p.layer == OwnerLayer::Observed)
+        );
         assert!(report.orphan_bytes > 0);
 
         let sum_programs: u64 = report.programs.iter().map(|p| p.allocated_bytes).sum();
-        assert_eq!(sum_programs + report.orphan_bytes, report.total_allocated_bytes);
+        assert_eq!(
+            sum_programs + report.orphan_bytes,
+            report.total_allocated_bytes
+        );
     }
 }

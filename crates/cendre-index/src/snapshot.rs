@@ -16,8 +16,8 @@ fn save_compressed<T: Serialize>(value: &T, path: &Path) -> Result<()> {
             .with_context(|| format!("création répertoire {}", parent.display()))?;
     }
     let encoded = postcard::to_stdvec(value).context("sérialisation postcard")?;
-    let compressed = zstd::stream::encode_all(encoded.as_slice(), ZSTD_LEVEL)
-        .context("compression zstd")?;
+    let compressed =
+        zstd::stream::encode_all(encoded.as_slice(), ZSTD_LEVEL).context("compression zstd")?;
     let tmp_path = path.with_extension("tmp");
     fs::write(&tmp_path, compressed)
         .with_context(|| format!("écriture temporaire {}", tmp_path.display()))?;

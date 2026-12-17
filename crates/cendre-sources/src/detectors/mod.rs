@@ -227,7 +227,11 @@ pub fn measure_dir_fs(root: &Path) -> (u64, u64, bool) {
     };
 
     if !root_meta.is_dir() {
-        return (root_meta.blocks().saturating_mul(512), root_meta.len(), false);
+        return (
+            root_meta.blocks().saturating_mul(512),
+            root_meta.len(),
+            false,
+        );
     }
 
     let mut alloc = root_meta.blocks().saturating_mul(512);

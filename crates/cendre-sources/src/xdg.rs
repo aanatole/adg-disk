@@ -71,8 +71,7 @@ impl AliasTable {
     }
 
     pub fn save_alias(&mut self, key: &str, owner: &str, path: &Path) -> Result<()> {
-        self.aliases
-            .insert(key.to_lowercase(), owner.to_string());
+        self.aliases.insert(key.to_lowercase(), owner.to_string());
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -359,15 +358,12 @@ mod tests {
         .unwrap();
 
         let db = PacmanDb::load_from(&pacman_dir);
-        let resolver = XdgResolver::load_with_dirs(
-            &home,
-            &[apps],
-            &[],
-            &tmp.path().join("aliases.toml"),
-            &db,
-        );
+        let resolver =
+            XdgResolver::load_with_dirs(&home, &[apps], &[], &tmp.path().join("aliases.toml"), &db);
 
-        let moz = resolver.resolve_path(&home.join(".mozilla/firefox")).unwrap();
+        let moz = resolver
+            .resolve_path(&home.join(".mozilla/firefox"))
+            .unwrap();
         assert_eq!(moz.owner, "firefox");
 
         let fp = resolver

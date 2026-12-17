@@ -289,7 +289,9 @@ pub fn move_to_xdg_trash(path: &Path, trash_dir_override: Option<&Path>) -> Resu
     let mut candidate_name = base_name.clone();
     let mut counter = 1u32;
     while files_dir.join(&candidate_name).exists()
-        || info_dir.join(format!("{candidate_name}.trashinfo")).exists()
+        || info_dir
+            .join(format!("{candidate_name}.trashinfo"))
+            .exists()
     {
         candidate_name = format!("{base_name}.{counter}");
         counter += 1;
@@ -355,7 +357,9 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
             id: CleanupActionId::PaccacheKeep2,
             id_str: "paccache_keep2".into(),
             title: "Nettoyer le cache pacman".into(),
-            description: "Conserve les 2 dernières versions et purge les paquets désinstallés (paccache)".into(),
+            description:
+                "Conserve les 2 dernières versions et purge les paquets désinstallés (paccache)"
+                    .into(),
             safety: SafetyLevel::Safe,
             reversible: false,
             requires_root: true,
@@ -391,7 +395,8 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
             id: CleanupActionId::CargoCleanProject,
             id_str: "cargo_clean_project".into(),
             title: "Nettoyer un target/ Cargo".into(),
-            description: "Exécute cargo clean sur le projet cible ou l'envoie à la corbeille".into(),
+            description: "Exécute cargo clean sur le projet cible ou l'envoie à la corbeille"
+                .into(),
             safety: SafetyLevel::Safe,
             reversible: false,
             requires_root: false,
@@ -409,7 +414,8 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
             id: CleanupActionId::UserCacheTrash,
             id_str: "user_cache_trash".into(),
             title: "Mettre un cache utilisateur à la corbeille".into(),
-            description: "Vérifie que l'application est fermée puis déplace vers la corbeille XDG".into(),
+            description: "Vérifie que l'application est fermée puis déplace vers la corbeille XDG"
+                .into(),
             safety: SafetyLevel::Safe,
             reversible: true,
             requires_root: false,
@@ -490,7 +496,8 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
             id: CleanupActionId::RestartProcessInfo,
             id_str: "restart_process_info".into(),
             title: "Fichier supprimé encore ouvert (info)".into(),
-            description: "Aucune suppression : redémarrer le processus qui tient le descripteur".into(),
+            description: "Aucune suppression : redémarrer le processus qui tient le descripteur"
+                .into(),
             safety: SafetyLevel::Info,
             reversible: true,
             requires_root: false,
@@ -549,7 +556,11 @@ pub fn simulate_action(req: &CleanupRequest, pacman: &PacmanDb) -> Result<DryRun
             let paru = home.join(".cache/paru");
             let yay = home.join(".cache/yay");
             let est = measure_dir_fs(&paru).0 + measure_dir_fs(&yay).0;
-            ("paru -Sccd / yay -Sc".into(), est, "Purge des caches AUR".into())
+            (
+                "paru -Sccd / yay -Sc".into(),
+                est,
+                "Purge des caches AUR".into(),
+            )
         }
         CleanupActionId::JournalVacuum => {
             let est = measure_dir_fs(Path::new("/var/log/journal"))
@@ -642,7 +653,10 @@ pub fn simulate_action(req: &CleanupRequest, pacman: &PacmanDb) -> Result<DryRun
             )
         }
         CleanupActionId::Qcow2Compact => {
-            let p = req.path.clone().unwrap_or_else(|| PathBuf::from("vm.qcow2"));
+            let p = req
+                .path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("vm.qcow2"));
             let compact = p.with_extension("compact.qcow2");
             (
                 format!(
@@ -651,13 +665,18 @@ pub fn simulate_action(req: &CleanupRequest, pacman: &PacmanDb) -> Result<DryRun
                     compact.display()
                 ),
                 0,
-                "Vérifiez que la VM est arrêtée ; l'original reste intact jusqu'à validation".into(),
+                "Vérifiez que la VM est arrêtée ; l'original reste intact jusqu'à validation"
+                    .into(),
             )
         }
         CleanupActionId::TrashEmpty => {
             let trash = home.join(".local/share/Trash");
             (
-                format!("rm -rf {}/files/* {}/info/*", trash.display(), trash.display()),
+                format!(
+                    "rm -rf {}/files/* {}/info/*",
+                    trash.display(),
+                    trash.display()
+                ),
                 measure_dir_fs(&trash).0,
                 "Vidage définitif de la corbeille".into(),
             )
@@ -665,7 +684,8 @@ pub fn simulate_action(req: &CleanupRequest, pacman: &PacmanDb) -> Result<DryRun
         CleanupActionId::RestartProcessInfo => (
             "systemctl restart <service> (ou redémarrer l'application)".into(),
             0,
-            "Action manuelle uniquement : l'espace sera libéré à la fermeture du descripteur".into(),
+            "Action manuelle uniquement : l'espace sera libéré à la fermeture du descripteur"
+                .into(),
         ),
     };
 
@@ -794,7 +814,10 @@ pub fn execute_action(
                 p.join("Cargo.toml")
             };
             let before = measure_dir_fs(p).0;
-            let (ok, msg) = run_cmd("cargo", &["clean", "--manifest-path", &manifest.to_string_lossy()])?;
+            let (ok, msg) = run_cmd(
+                "cargo",
+                &["clean", "--manifest-path", &manifest.to_string_lossy()],
+            )?;
             let after = measure_dir_fs(p).0;
             ExecutionResult {
                 action_id: sim.action_id.clone(),
@@ -890,8 +913,8 @@ pub fn execute_action(
             let dir = Path::new("/var/lib/systemd/coredump");
             let mut freed = 0u64;
             if dir.is_dir() {
-                let cutoff = std::time::SystemTime::now()
-                    - std::time::Duration::from_secs(7 * 24 * 3600);
+                let cutoff =
+                    std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 24 * 3600);
                 for entry in fs::read_dir(dir)? {
                     let p = entry?.path();
                     if let Ok(meta) = fs::metadata(&p)
@@ -996,7 +1019,10 @@ mod tests {
         assert!(is_protected_path(Path::new("/usr/bin/ls"), &db));
         assert!(is_protected_path(Path::new("/etc/fstab"), &db));
         assert!(is_protected_path(Path::new("/boot/vmlinuz-linux"), &db));
-        assert!(is_protected_path(Path::new("/.snapshots/1/snapshot/etc"), &db));
+        assert!(is_protected_path(
+            Path::new("/.snapshots/1/snapshot/etc"),
+            &db
+        ));
         assert!(is_protected_path(Path::new("/home/user/owned_by_pkg"), &db));
         assert!(!is_protected_path(Path::new("/home/user/.cache/mesa"), &db));
     }
@@ -1045,13 +1071,15 @@ mod tests {
         )
         .unwrap();
         assert!(sim.exact_command.contains("journalctl"));
-        assert!(simulate_action(
-            &CleanupRequest {
-                action_id: "rm_rf_root".into(),
-                ..Default::default()
-            },
-            &db,
-        )
-        .is_err());
+        assert!(
+            simulate_action(
+                &CleanupRequest {
+                    action_id: "rm_rf_root".into(),
+                    ..Default::default()
+                },
+                &db,
+            )
+            .is_err()
+        );
     }
 }

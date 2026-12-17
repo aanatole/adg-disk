@@ -299,8 +299,9 @@ impl ScanTree {
                 } else {
                     child.entry_count
                 };
-                self.nodes[parent_idx].entry_count =
-                    self.nodes[parent_idx].entry_count.saturating_add(add_entries);
+                self.nodes[parent_idx].entry_count = self.nodes[parent_idx]
+                    .entry_count
+                    .saturating_add(add_entries);
             }
         }
     }

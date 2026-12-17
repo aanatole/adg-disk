@@ -6,5 +6,7 @@ pub mod fanotify;
 pub mod polkit;
 
 pub use client::{HelperClient, HelperProxy};
-pub use dbus_service::{BUS_NAME, CendreHelperService, FanotifyEventDto, FanotifyEventLog, OBJECT_PATH};
+pub use dbus_service::{
+    BUS_NAME, CendreHelperService, FanotifyEventDto, FanotifyEventLog, OBJECT_PATH,
+};
 pub use fanotify::FanotifyWatcher;

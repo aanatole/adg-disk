@@ -270,7 +270,11 @@ impl CendreApp {
 
                 if !pending.dry_run.details.trim().is_empty() {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&pending.dry_run.details).small().color(TEXT_MUTED));
+                    ui.label(
+                        RichText::new(&pending.dry_run.details)
+                            .small()
+                            .color(TEXT_MUTED),
+                    );
                 }
 
                 if let Some(warn) = &pending.dry_run.active_process_warning {
@@ -304,8 +308,7 @@ impl CendreApp {
                         .clicked()
                     {
                         let res = if pending.dry_run.requires_root {
-                            HelperClient::connect(false)
-                                .and_then(|c| c.execute(&pending.request))
+                            HelperClient::connect(false).and_then(|c| c.execute(&pending.request))
                         } else {
                             let pacman = PacmanDb::load_default();
                             let log = ActionLog::default_user();
@@ -372,7 +375,12 @@ impl eframe::App for CendreApp {
         egui::Panel::top("cendre_topbar").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("🔥 CENDRE").strong().size(18.0).color(ACCENT_EMBER));
+                ui.label(
+                    RichText::new("🔥 CENDRE")
+                        .strong()
+                        .size(18.0)
+                        .color(ACCENT_EMBER),
+                );
                 ui.separator();
                 ui.label("Racine :");
                 ui.add(egui::TextEdit::singleline(&mut self.root_input).desired_width(240.0));
@@ -405,7 +413,11 @@ impl eframe::App for CendreApp {
                         }
                     }
                     ui.colored_label(
-                        if self.helper_available { OK_GREEN } else { TEXT_MUTED },
+                        if self.helper_available {
+                            OK_GREEN
+                        } else {
+                            TEXT_MUTED
+                        },
                         if self.helper_available {
                             "Helper D-Bus : actif"
                         } else {
@@ -418,7 +430,10 @@ impl eframe::App for CendreApp {
                             .color(TEXT_MUTED),
                     );
                     if let Some(tree) = &self.tree {
-                        let root_alloc = tree.get(NodeId::ROOT).map(|n| n.allocated_bytes).unwrap_or(0);
+                        let root_alloc = tree
+                            .get(NodeId::ROOT)
+                            .map(|n| n.allocated_bytes)
+                            .unwrap_or(0);
                         ui.label(
                             RichText::new(format!(
                                 "{} en {} ms",
@@ -441,10 +456,7 @@ impl eframe::App for CendreApp {
                     (ActiveTab::Growth, "Croissance"),
                     (ActiveTab::Live, "En direct"),
                 ] {
-                    if ui
-                        .selectable_label(self.active_tab == tab, label)
-                        .clicked()
-                    {
+                    if ui.selectable_label(self.active_tab == tab, label).clicked() {
                         self.active_tab = tab;
                     }
                 }
@@ -497,11 +509,7 @@ impl eframe::App for CendreApp {
                         }
                     }
                     ActiveTab::Programs => {
-                        draw_programs_view(
-                            ui,
-                            self.attribution.as_ref(),
-                            &mut self.programs_state,
-                        );
+                        draw_programs_view(ui, self.attribution.as_ref(), &mut self.programs_state);
                     }
                     ActiveTab::Tree => {
                         let empty_owners: Vec<String> = Vec::new();
@@ -522,8 +530,7 @@ impl eframe::App for CendreApp {
                         }
                     }
                     ActiveTab::Growth => {
-                        if let Some((old_id, new_id)) =
-                            draw_growth_view(ui, &mut self.growth_state)
+                        if let Some((old_id, new_id)) = draw_growth_view(ui, &mut self.growth_state)
                             && let Ok(history) =
                                 HistoryStore::open(&self.index_paths.history_db_path)
                             && let Ok(sum) = history.growth_between(old_id, new_id)

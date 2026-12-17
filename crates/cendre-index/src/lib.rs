@@ -5,7 +5,9 @@ pub mod snapshot;
 
 use std::path::{Path, PathBuf};
 
-pub use history::{GrowthSummary, HistoryStore, OwnerDiff, OwnerSeries, ScanRecord, TimeSeriesPoint};
+pub use history::{
+    GrowthSummary, HistoryStore, OwnerDiff, OwnerSeries, ScanRecord, TimeSeriesPoint,
+};
 pub use snapshot::{
     load_attribution_cache, load_pacman_cache, load_snapshot, save_attribution_cache,
     save_pacman_cache, save_snapshot,

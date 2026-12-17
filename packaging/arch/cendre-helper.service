@@ -1,0 +1,15 @@
+[Unit]
+Description=Service D-Bus privilégié Cendre (lecture zones root et nettoyage sûr)
+Documentation=https://github.com/hdg-zero/Cendre
+
+[Service]
+Type=dbus
+BusName=org.cendre.Helper
+ExecStart=/usr/lib/cendre/cendre-helper --system
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN
+ProtectSystem=false
+PrivateTmp=true
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

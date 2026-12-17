@@ -149,7 +149,8 @@ impl CendreHelperService {
         action_id: &str,
         params_json: &str,
     ) -> zbus::fdo::Result<String> {
-        self.ensure_authorized(conn, &header, ACTION_CLEANUP).await?;
+        self.ensure_authorized(conn, &header, ACTION_CLEANUP)
+            .await?;
         Self::execute_whitelisted(action_id, params_json).map_err(zbus::fdo::Error::Failed)
     }
 
@@ -158,7 +159,8 @@ impl CendreHelperService {
         #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> zbus::fdo::Result<String> {
-        self.ensure_authorized(conn, &header, ACTION_READ_ROOT).await?;
+        self.ensure_authorized(conn, &header, ACTION_READ_ROOT)
+            .await?;
         let pacman = PacmanDb::load_default();
         let runner = SystemCommandRunner;
         let ctx = DetectorContext::system(std::path::PathBuf::from("/"), &pacman, None, &runner);
@@ -182,11 +184,9 @@ mod tests {
         let err = CendreHelperService::simulate_whitelisted("arbitrary_shell", "{}").unwrap_err();
         assert!(err.contains("non whitelistée"));
 
-        let err2 = CendreHelperService::simulate_whitelisted(
-            "move_to_trash",
-            r#"{"path":"/etc/passwd"}"#,
-        )
-        .unwrap_err();
+        let err2 =
+            CendreHelperService::simulate_whitelisted("move_to_trash", r#"{"path":"/etc/passwd"}"#)
+                .unwrap_err();
         assert!(err2.contains("protégé"));
 
         let ok = CendreHelperService::simulate_whitelisted("journal_vacuum", "{}").unwrap();

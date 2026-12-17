@@ -244,7 +244,11 @@ pub fn normalize_cgroup_app_name(rel_path: &str) -> String {
     if let Some(stripped) = leaf.strip_suffix(".scope") {
         let base = stripped.strip_prefix("app-").unwrap_or(stripped);
         let parts: Vec<&str> = base.split('-').collect();
-        if parts.len() >= 2 && parts.last().is_some_and(|p| p.chars().all(|c| c.is_ascii_digit())) {
+        if parts.len() >= 2
+            && parts
+                .last()
+                .is_some_and(|p| p.chars().all(|c| c.is_ascii_digit()))
+        {
             let candidate = parts[parts.len() - 2];
             if !candidate.is_empty() {
                 return candidate.to_string();

@@ -129,7 +129,10 @@ mod tests {
             .files
             .iter()
             .find(|entry| entry.path == file_path.to_string_lossy());
-        assert!(found.is_some(), "le fichier supprimé ouvert doit être détecté");
+        assert!(
+            found.is_some(),
+            "le fichier supprimé ouvert doit être détecté"
+        );
         assert!(found.unwrap().allocated_bytes >= 64 * 1024);
         drop(f);
     }
