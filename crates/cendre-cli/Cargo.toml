@@ -1,0 +1,18 @@
+[package]
+name = "cendre-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Interface en ligne de commande pour Cendre"
+
+[[bin]]
+name = "cendre"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+cendre-core = { path = "../cendre-core" }
+clap.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
