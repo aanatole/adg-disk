@@ -1,0 +1,250 @@
+//! Lecture directe de la base locale pacman (`/var/lib/pacman/local/*/desc` et `files`).
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Chemin standard de la base locale pacman sur Arch Linux.
+pub const DEFAULT_PACMAN_LOCAL_DIR: &str = "/var/lib/pacman/local";
+
+/// Métadonnées d'un paquet pacman installé.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageInfo {
+    pub name: String,
+    pub version: String,
+    pub installed_size: u64,
+    /// `0` = installé explicitement, `1` = installé comme dépendance.
+    pub reason: u8,
+    pub depends: Vec<String>,
+    pub provides: Vec<String>,
+    pub files: Vec<String>,
+}
+
+/// Index en mémoire de la base locale pacman.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PacmanDb {
+    pub packages: Vec<PackageInfo>,
+    pub name_to_idx: HashMap<String, usize>,
+    /// Chemin normalisé (sans `/` initial, ex: `"usr/bin/ls"`) -> index dans `packages`.
+    pub path_to_pkg: HashMap<String, usize>,
+}
+
+impl PacmanDb {
+    /// Charge `/var/lib/pacman/local` (retourne une base vide si absent, ex: hors Arch).
+    pub fn load_default() -> Self {
+        Self::load_from(Path::new(DEFAULT_PACMAN_LOCAL_DIR))
+    }
+
+    /// Charge une base pacman depuis `local_dir` (injectable pour les tests).
+    pub fn load_from(local_dir: &Path) -> Self {
+        let mut db = Self::default();
+        let Ok(entries) = fs::read_dir(local_dir) else {
+            return db;
+        };
+
+        for entry in entries.flatten() {
+            let pkg_dir = entry.path();
+            if !pkg_dir.is_dir() {
+                continue;
+            }
+            let desc_path = pkg_dir.join("desc");
+            let Ok(desc_str) = fs::read_to_string(&desc_path) else {
+                continue;
+            };
+            let Some(mut info) = parse_desc(&desc_str) else {
+                continue;
+            };
+            if let Ok(files_str) = fs::read_to_string(pkg_dir.join("files")) {
+                info.files = parse_files(&files_str);
+            }
+
+            let idx = db.packages.len();
+            db.name_to_idx.insert(info.name.clone(), idx);
+            for f in &info.files {
+                // On indexe les fichiers (pas les répertoires finissant par `/`) pour éviter
+                // qu'un paquet comme `filesystem` ne s'approprie tout `/usr` ou `/var`.
+                if !f.ends_with('/') {
+                    db.path_to_pkg.insert(f.clone(), idx);
+                }
+            }
+            db.packages.push(info);
+        }
+
+        db
+    }
+
+    /// Retourne le paquet propriétaire exact d'un chemin absolu ou relatif.
+    pub fn owner_of(&self, path: &Path) -> Option<&PackageInfo> {
+        let raw = path.to_string_lossy();
+        let trimmed = raw.trim_start_matches('/');
+        self.path_to_pkg
+            .get(trimmed)
+            .and_then(|&idx| self.packages.get(idx))
+    }
+
+    /// Retourne un paquet installé par son nom exact.
+    pub fn package_by_name(&self, name: &str) -> Option<&PackageInfo> {
+        self.name_to_idx
+            .get(name)
+            .and_then(|&idx| self.packages.get(idx))
+    }
+
+    /// Retourne les paquets installés comme dépendances (`reason == 1`) qui ne sont plus
+    /// requis par aucun paquet installé (équivalent `pacman -Qtdq`).
+    pub fn find_orphans(&self) -> Vec<&PackageInfo> {
+        let mut required: HashSet<&str> = HashSet::new();
+        for pkg in &self.packages {
+            for dep in &pkg.depends {
+                required.insert(strip_dep_constraint(dep));
+            }
+        }
+
+        let mut orphans: Vec<&PackageInfo> = self
+            .packages
+            .iter()
+            .filter(|pkg| {
+                if pkg.reason != 1 {
+                    return false;
+                }
+                if required.contains(pkg.name.as_str()) {
+                    return false;
+                }
+                !pkg.provides
+                    .iter()
+                    .any(|p| required.contains(strip_dep_constraint(p)))
+            })
+            .collect();
+
+        orphans.sort_unstable_by_key(|p| std::cmp::Reverse(p.installed_size));
+        orphans
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.packages.is_empty()
+    }
+}
+
+fn strip_dep_constraint(dep: &str) -> &str {
+    dep.split(['>', '<', '=']).next().unwrap_or(dep).trim()
+}
+
+fn parse_desc(content: &str) -> Option<PackageInfo> {
+    let mut name = String::new();
+    let mut version = String::new();
+    let mut installed_size = 0u64;
+    let mut reason = 0u8;
+    let mut depends = Vec::new();
+    let mut provides = Vec::new();
+
+    let mut section = "";
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            section = "";
+            continue;
+        }
+        if line.starts_with('%') && line.ends_with('%') {
+            section = line;
+            continue;
+        }
+        match section {
+            "%NAME%" => name = line.to_string(),
+            "%VERSION%" => version = line.to_string(),
+            "%SIZE%" => installed_size = line.parse().unwrap_or(0),
+            "%REASON%" => reason = line.parse().unwrap_or(0),
+            "%DEPENDS%" => depends.push(line.to_string()),
+            "%PROVIDES%" => provides.push(line.to_string()),
+            _ => {}
+        }
+    }
+
+    if name.is_empty() {
+        return None;
+    }
+
+    Some(PackageInfo {
+        name,
+        version,
+        installed_size,
+        reason,
+        depends,
+        provides,
+        files: Vec::new(),
+    })
+}
+
+fn parse_files(content: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut in_files = false;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            in_files = false;
+            continue;
+        }
+        if line == "%FILES%" {
+            in_files = true;
+            continue;
+        }
+        if line.starts_with('%') && line.ends_with('%') {
+            in_files = false;
+            continue;
+        }
+        if in_files {
+            files.push(line.trim_start_matches('/').to_string());
+        }
+    }
+    files
+}
+
+/// Retourne le chemin racine de la base pacman (utile pour les tests/diagnostics).
+pub fn default_pacman_dir() -> PathBuf {
+    PathBuf::from(DEFAULT_PACMAN_LOCAL_DIR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_pkg(dir: &Path, full_id: &str, desc: &str, files: &str) {
+        let p = dir.join(full_id);
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("desc"), desc).unwrap();
+        fs::write(p.join("files"), files).unwrap();
+    }
+
+    #[test]
+    fn parses_packages_owners_and_orphans() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_pkg(
+            tmp.path(),
+            "ripgrep-14.1.0-1",
+            "%NAME%\nripgrep\n\n%VERSION%\n14.1.0-1\n\n%SIZE%\n5000000\n\n%DEPENDS%\npcre2>=10.0\n",
+            "%FILES%\nusr/\nusr/bin/\nusr/bin/rg\n",
+        );
+        write_pkg(
+            tmp.path(),
+            "pcre2-10.44-1",
+            "%NAME%\npcre2\n\n%VERSION%\n10.44-1\n\n%SIZE%\n2000000\n\n%REASON%\n1\n",
+            "%FILES%\nusr/lib/libpcre2-8.so\n",
+        );
+        write_pkg(
+            tmp.path(),
+            "unused-lib-1.0-1",
+            "%NAME%\nunused-lib\n\n%VERSION%\n1.0-1\n\n%SIZE%\n8000000\n\n%REASON%\n1\n",
+            "%FILES%\nusr/lib/libunused.so\n",
+        );
+
+        let db = PacmanDb::load_from(tmp.path());
+        assert_eq!(db.packages.len(), 3);
+        let owner = db.owner_of(Path::new("/usr/bin/rg")).unwrap();
+        assert_eq!(owner.name, "ripgrep");
+        assert!(db.owner_of(Path::new("/usr/bin")).is_none());
+
+        let orphans = db.find_orphans();
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(orphans[0].name, "unused-lib");
+    }
+}

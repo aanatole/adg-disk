@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 cendre-core = { path = "../cendre-core" }
+cendre-sources = { path = "../cendre-sources" }
+chrono.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
