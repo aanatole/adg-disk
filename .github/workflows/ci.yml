@@ -94,7 +94,7 @@ jobs:
             -v "$PWD/dist:/out" \
             archlinux:base-devel \
             bash -euo pipefail -c '
-              pacman -Syu --noconfirm rust git
+              pacman -Syu --noconfirm rust git polkit dbus systemd
               useradd -m builder
               chown -R builder:builder /build
               su - builder -c "cd /build && makepkg --noconfirm"
