@@ -4,6 +4,7 @@ members = [
     "crates/cendre-core",
     "crates/cendre-sources",
     "crates/cendre-cli",
+    "crates/cendre-gui",
 ]
 
 [workspace.package]
