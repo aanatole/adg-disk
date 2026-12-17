@@ -1,104 +1,229 @@
-# Cendre
+<div align="center">
 
-**Analyseur de stockage natif pour Arch Linux** écrit en Rust : répond rapidement à « *qu'est-ce qui remplit mon disque, et à quel programme cela appartient-il ?* ».
+# 🔥 Cendre
 
-Cendre combine un scanner parallèle `statx` + `getdents64`, un catalogue de sources Arch Linux, une attribution par programme en 5 couches, un historique de croissance (`redb`), une interface graphique `egui`/`eframe`, et un helper privilégié D-Bus + Polkit pour les actions système sûres.
+**Analyseur de stockage natif pour Arch Linux**  
+*Qu'est-ce qui remplit mon disque — et à quel programme cela appartient-il ?*
 
----
+[![CI](https://github.com/hdg-zero/Cendre/actions/workflows/ci.yml/badge.svg)](https://github.com/hdg-zero/Cendre/actions/workflows/ci.yml)
+[![Release](https://github.com/hdg-zero/Cendre/actions/workflows/release.yml/badge.svg)](https://github.com/hdg-zero/Cendre/actions/workflows/release.yml)
+![Arch Linux](https://img.shields.io/badge/Arch_Linux-x86__64-1793D1?logo=arch-linux&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-2024_Edition-orange?logo=rust)
+![Licence](https://img.shields.io/badge/Licence-MIT%20%2F%20Apache--2.0-green)
 
-## Fonctionnalités principales
+[Télécharger](#-téléchargement--installation) · [Vue d'ensemble](#-pourquoi-cendre-) · [Attribution](#-attribution-en-5-couches) · [CLI](#-utilisation-cli) · [GUI](#-interface-graphique-cendre-gui) · [Sécurité](#-nettoyage-sûr--services)
 
-- **Scanner parallèle rapide** (`cendre-core`) : parcours sans résolution de chemin complet (`openat` + `RawDir` + `statx` avec `AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC`), déduplication des liens durs (`stx_nlink > 1`), détection des montages via `/proc/self/mountinfo` (compatible sous-volumes btrfs), fichiers creux (taille allouée vs apparente) et fichiers supprimés encore ouverts (`/proc/*/fd`).
-- **15+ détecteurs Arch Linux** (`cendre-sources`) : artefacts `*/target/` Cargo, caches Cargo/Rustup, `/var/cache/pacman/pkg`, builds AUR (`paru`/`yay`), paquets orphelins (`pacman -Qtdq`), journal systemd, coredumps regroupés par binaire fautif, caches navigateurs, Flatpak (OSTree dédupliqué), Docker (socket `/run/docker.sock` / `docker system df`), Podman, snapshots btrfs (`qgroups` exclusifs), images VM (`*.qcow2`), corbeille XDG, autres caches dev (`npm`, `pip`, `uv`, `sccache`, `blender`, `godot`, `go-build`, `gradle`), et fichiers fantômes ouverts.
-- **Attribution en 5 couches** :
-  1. Base locale pacman (`/var/lib/pacman/local`) — *Certaine*
-  2. Sources Arch connues — *Certaine*
-  3. Marqueurs de projet (`Cargo.toml`, `CACHEDIR.TAG`, `package.json`, `.git`, etc.) — *Forte*
-  4. Chemins XDG (`~/.cache`, `~/.config`, `~/.local/share`, `~/.var/app`) avec table d'alias configurable (`~/.config/cendre/aliases.toml`) — *Moyenne*
-  5. Créateurs observés par le démon optionnel `fanotify` — *Observée*
-- **Persistance et croissance** (`cendre-index`) : rechargement instantané du dernier instantané compressé `zstd`, suivi de l'historique dans `redb` pour identifier ce qui a grossi depuis le scan précédent.
-- **Nettoyage sûr** (`cendre-helper` + Polkit) : simulation obligatoire (`--dry-run`), commande exacte affichée avant confirmation, protection des fichiers système et paquets pacman, corbeille XDG par défaut et journal d'audit `~/.local/state/cendre/actions.log`.
-- **Surveillance en direct** : débits `cgroups v2` (`io.stat`), `/proc/<pid>/io`, et flux optionnel `fanotify`.
-
-*(Note : Cendre ne réimplémente pas la recherche de doublons ; utilisez `czkawka-gui` en complément.)*
+</div>
 
 ---
 
-## Compilation et installation
+## ⚡ Aperçu rapide
 
-### Via Cargo
+Les analyseurs classiques (`ncdu`, `dua`, `gdu`, `baobab`) répondent à *« quel dossier est gros ? »*. **Cendre** répond en quelques secondes à *« quel programme ou poste Arch en est propriétaire, qu'est-ce qui a grossi depuis hier, et comment nettoyer sans risque ? »*.
 
-```bash
-cargo build --release --workspace
+```text
+$ cendre scan /usr --top 5
+Cendre — /usr (1.76 Gio en 122 ms | 48058 inodes, 6 liens durs dédupliqués, 0 erreurs)
+Alloué : 1.76 Gio | Apparent : 1.68 Gio
+
+Alloué       Apparent     Part   Barre                Chemin
+1004 Mio     983 Mio       55.7% ██████████░░░░░░░░ /usr/lib
+471 Mio      467 Mio       26.2% █████░░░░░░░░░░░░░ /usr/lib/x86_64-linux-gnu
+459 Mio      400 Mio       25.4% █████░░░░░░░░░░░░░ /usr/share
+
+$ cendre sources /
+Sources Arch détectées : 4 (10.6 Gio au total)
+
+Alloué       Catégorie      Source                             Action
+6.32 Gio     Développement  Artefacts Cargo (target/)          cargo clean (par projet)
+2.29 Gio     Développement  Autres caches dev (npm, pip…)      Purge ciblée / corbeille XDG
+1.99 Gio     Développement  Caches Cargo & Rustup              cargo clean gc / rustup
+16.0 Mio     Système        Journal systemd                    journalctl --vacuum-size=500M
 ```
 
-Les trois binaires générés se trouvent dans `target/release/` :
-- `cendre` (CLI)
-- `cendre-gui` (interface graphique `egui`)
-- `cendre-helper` (service D-Bus privilégié + démon `fanotify` optionnel)
+---
 
-### Empaquetage Arch Linux
+## 📦 Téléchargement & Installation
 
-Les fichiers Arch complets (PKGBUILD, hook libalpm `PostTransaction`, unités systemd, configuration D-Bus, politique Polkit et lanceur `.desktop`) sont fournis dans [`packaging/arch/`](packaging/arch/PKGBUILD).
+Deux paquets prêts à l'emploi sont compilés automatiquement par la CI à chaque push sur `main` ([Actions](https://github.com/hdg-zero/Cendre/actions)) et à chaque version taguée ([Releases](https://github.com/hdg-zero/Cendre/releases)).
+
+### 1. Paquet natif Arch Linux (`.pkg.tar.zst`) — *Recommandé*
+
+Téléchargez `cendre-*-x86_64.pkg.tar.zst` depuis la dernière [Release](https://github.com/hdg-zero/Cendre/releases) (ou l'artefact `cendre-archlinux-pkg` d'un run [CI](https://github.com/hdg-zero/Cendre/actions/workflows/ci.yml)) :
+
+```bash
+sudo pacman -U cendre-*-x86_64.pkg.tar.zst
+```
+
+Le paquet installe automatiquement :
+- `cendre` (`/usr/bin/cendre`) et `cendre-gui` (`/usr/bin/cendre-gui`) + entrée bureau `.desktop`
+- `cendre-helper` (`/usr/lib/cendre/cendre-helper`) + conf D-Bus & politique Polkit (`auth_admin_keep`)
+- Les unités systemd `cendre-helper.service` et `cendre-fanotify.service` (désactivées par défaut)
+- Le hook libalpm `90-cendre-pacman.hook` qui rafraîchit l'index des paquets après chaque transaction `pacman`
+
+### 2. Archive portable Linux x86_64 (`.tar.gz`)
+
+Téléchargez `cendre-*-x86_64-linux.tar.gz`, extrayez et lancez le script d'installation inclus :
+
+```bash
+tar -xzf cendre-*-x86_64-linux.tar.gz
+cd cendre-*
+
+# Installation utilisateur sans root (~/.local/bin) :
+./install.sh
+
+# Ou installation système complète (avec helper D-Bus, Polkit, systemd, hook pacman) :
+sudo ./install.sh --system
+```
+
+### 3. Compiler depuis les sources
+
+```bash
+git clone https://github.com/hdg-zero/Cendre.git
+cd Cendre
+cargo build --release --locked --workspace
+```
 
 ---
 
-## Utilisation CLI (`cendre`)
+## 🎯 Pourquoi Cendre ?
+
+| Fonctionnalité | Ce que fait Cendre |
+| :--- | :--- |
+| **Scanner parallèle `statx`** | `openat` + `RawDir` (`getdents64`) + `statx` sur `crossbeam-deque` — pas de `PathBuf` par fichier, déduplication des liens durs (`stx_nlink > 1`), repli `jwalk`, option `--features io-uring`. |
+| **Pièges Linux gérés** | Respecte `/proc/self/mountinfo` (sous-volumes **btrfs** inclus), distingue **alloué** (`st_blocks × 512`) et **apparent** (images `qcow2`), détecte les **fichiers supprimés encore ouverts** (`/proc/*/fd`). |
+| **15+ détecteurs Arch** | `*/target/` Cargo, `~/.cargo`/`~/.rustup`, `/var/cache/pacman/pkg`, builds AUR (`paru`/`yay`), paquets orphelins, `journald`, `coredump` par binaire, navigateurs, Flatpak OSTree, Docker (socket), Podman, snapshots btrfs (`qgroups` exclusifs), VM `qcow2`, corbeille, `npm`/`pip`/`uv`/`sccache`/`blender`/`godot`. |
+| **Instantanés & Croissance** | Rechargement instantané en **< 300 ms** au lancement (`postcard` + `zstd`), puis historique transactionnel `redb` pour voir **ce qui a grossi** entre deux scans. |
+| **Nettoyage sûr** | Simulation à blanc (`--dry-run`) obligatoire, commande exacte affichée, blocage des fichiers système/paquets pacman, corbeille XDG réversible par défaut et journal d'audit. |
+| **Surveillance en direct** | Débits `cgroups v2` (`io.stat`), `/proc/<pid>/io` et démon `fanotify` optionnel pour attraper les processus qui écrivent *maintenant*. |
+
+> [!NOTE]
+> Cendre ne réimplémente pas la recherche de fichiers en double : utilisez **`czkawka-gui`** en complément (proposé en dépendance optionnelle).
+
+---
+
+## 🧠 Attribution en 5 couches
+
+Chaque octet est rattaché à la couche la plus fiable qui le reconnaît, avec un **badge de confiance** affiché dans la CLI et la GUI (sans double comptage : la somme des propriétaires + orphelins égale exactement 100 % du scan) :
+
+| Couche | Mécanisme | Confiance | Couvre |
+| :---: | :--- | :---: | :--- |
+| **1** | Lecture directe de `/var/lib/pacman/local/*/{desc,files}` | 🟢 **Certaine** | `/usr`, `/etc`, `/opt` |
+| **2** | 15+ détecteurs Arch (cargo, pacman, Docker, qgroups, journald…) | 🟢 **Certaine** | `/var`, conteneurs, VM, snapshots |
+| **3** | Marqueurs (`CACHEDIR.TAG`, `Cargo.toml`, `package.json`, `.git`…) | 🔵 **Forte** | `target/`, `node_modules`, dépôts |
+| **4** | Chemins XDG (`~/.cache`, `~/.config`, `~/.local/share`, `~/.var/app`) | 🟡 **Moyenne** | Données et caches utilisateur |
+| **5** | Démon `fanotify` (`FAN_REPORT_DFID_NAME` → PID → exécutable → paquet) | 🟠 **Observée** | Tout fichier écrit depuis l'activation |
+
+---
+
+## 🏛️ Architecture & Sécurité
+
+Seul le binaire restreint `cendre-helper` peut s'exécuter en `root` (à la demande via D-Bus + Polkit `auth_admin_keep`). La GUI `cendre-gui` et le scanner tournent **toujours en utilisateur**.
+
+```mermaid
+flowchart LR
+    subgraph User["Espace utilisateur (sans root)"]
+        CLI["cendre (CLI)"]
+        GUI["cendre-gui (egui)"]
+        CORE["cendre-core\nstatx • arbre arène • ncdu"]
+        SRC["cendre-sources\npacman • 15 détecteurs • cleanup"]
+        IDX["cendre-index\nzstd • redb"]
+        CLI --> CORE & SRC & IDX
+        GUI --> CORE & SRC & IDX
+    end
+
+    subgraph Root["Helper restreint (root)"]
+        HELPER["cendre-helper\nAPI D-Bus whitelistée"]
+        POLKIT["Polkit\nauth_admin_keep"]
+        FAN["fanotify\n(démon optionnel)"]
+        HELPER --- POLKIT
+        HELPER --- FAN
+    end
+
+    CLI -- "D-Bus org.cendre.Helper" --> HELPER
+    GUI -- "D-Bus org.cendre.Helper" --> HELPER
+    FAN -- "Créateurs observés" --> IDX
+```
+
+---
+
+## 💻 Utilisation CLI
 
 ```bash
-# Scanner un dossier ou / (compatible -x par défaut)
+# Scanner un dossier ou / (équivalent -x activé par défaut)
 cendre scan /
-cendre scan / --save                 # Enregistre l'instantané zstd et l'historique redb
-cendre scan /usr --json-ncdu         # Export JSON compatible ncdu v1
+cendre scan / --save                 # Sauvegarde l'instantané zstd + l'historique redb
+cendre scan /usr --json-ncdu         # Export JSON interopérable ncdu v1
 
 # Tableau de bord des sources Arch détectées
 cendre sources /
 
 # Attribution par programme (5 couches)
 cendre programs /
-cendre programs / --cached           # Lecture instantanée depuis le cache
+cendre programs / --cached           # Lecture instantanée depuis le dernier instantané
 
-# Croissance depuis le scan précédent
+# Ce qui a grossi depuis le scan précédent
 cendre growth /
 
-# Fichiers supprimés encore ouverts par un processus
+# Fichiers supprimés encore tenus ouverts par un processus (lsof +L1)
 cendre open-deleted
 
-# Activité d'écriture en direct (cgroups v2 + /proc/<pid>/io + fanotify)
+# Écritures en direct (cgroups v2 + /proc/<pid>/io + fanotify)
 cendre live --interval 2 --count 5
 
-# Nettoyage sûr (toujours simulé par défaut)
+# Nettoyage sûr (toujours en simulation tant que --execute n'est pas passé)
 cendre clean --list
-cendre clean journal_vacuum          # Affiche la commande exacte et le gain estimé
+cendre clean journal_vacuum
 cendre clean journal_vacuum --execute
 ```
 
-## Interface graphique (`cendre-gui`)
+---
+
+## 🖥️ Interface graphique (`cendre-gui`)
 
 ```bash
 cendre-gui [CHEMIN]
 ```
 
-Cinq onglets : **Sources**, **Programmes**, **Arborescence** (+ treemap squarified interactif et marquage vers la corbeille), **Croissance** (diff et courbes temporelles), et **En direct** (rafraîchi uniquement lorsque l'onglet est affiché ; 0 % CPU au repos).
+| Onglet | Rôle |
+| :--- | :--- |
+| **Sources** | Cartes par catégorie Arch, filtres et boutons *Simuler / Nettoyer* avec modale de confirmation. |
+| **Programmes** | Tableau virtualisé par propriétaire, badge de confiance, delta de croissance et éditeur d'alias XDG (`~/.config/cendre/aliases.toml`). |
+| **Arborescence** | Exploration triée par taille allouée + marquage multi-sélection style `dua` + **Treemap squarified** interactif synchronisé. |
+| **Croissance** | Comparateur entre scans passés (par programme et par dossier) + courbe multi-séries des principaux propriétaires. |
+| **En direct** | Débits `cgroups v2` + `/proc/<pid>/io` (rafraîchis uniquement lorsque l'onglet est actif — **0 % CPU au repos**), flux `fanotify` et fichiers fantômes. |
 
-## Service privilégié et démon optionnel
+---
+
+## 🛡️ Nettoyage sûr & Services
+
+- **Protection stricte** : refus catégorique de toucher `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/var/lib/pacman`, tout fichier appartenant à un paquet pacman, ou les fichiers individuels des snapshots btrfs.
+- **Vérification des processus actifs** : bloque le nettoyage d'un cache navigateur/IDE tant que le programme tourne.
+- **Réversible par défaut** : les suppressions utilisateur passent par la corbeille FreeDesktop (`~/.local/share/Trash`), et chaque exécution est tracée dans `~/.local/state/cendre/actions.log`.
+
+Activer les services optionnels (sur Arch après installation du paquet) :
 
 ```bash
-# Activer le helper D-Bus à la demande (Polkit auth_admin_keep)
+# Helper D-Bus pour le nettoyage système et la lecture des zones root
 sudo systemctl enable --now cendre-helper.service
 
-# Optionnel : activer la surveillance fanotify continue
+# Optionnel : démon fanotify pour la couche 5 et l'onglet En direct
 sudo systemctl enable --now cendre-fanotify.service
 ```
 
-## Banc de performance
+---
 
-```bash
-./scripts/bench.sh /usr
-```
+<details>
+<summary><b>📂 Structure du workspace, banc de performance & documentation technique</b></summary>
 
-Vérifie la cohérence avec `du -xs --block-size=1` (écart < 1 %) et compare les temps avec `dua` / `gdu` via `hyperfine` s'ils sont installés.
+- `crates/cendre-core` : moteur `statx`/`getdents64`, arbre arène, `mountinfo`, diff, `ncdu`, `/proc/*/fd`.
+- `crates/cendre-sources` : base pacman, 15 détecteurs, marqueurs, XDG, attribution 5 couches, `cgroups v2`, `cleanup`.
+- `crates/cendre-index` : instantanés `zstd` + historique `redb`.
+- `crates/cendre-helper` : service D-Bus `zbus`, Polkit et démon `fanotify`.
+- `crates/cendre-cli` : binaire CLI `cendre`.
+- `crates/cendre-gui` : binaire GUI `cendre-gui`.
+- `packaging/arch/` : `PKGBUILD`, hook libalpm, unités systemd, D-Bus, Polkit, `.desktop`.
+- `scripts/bench.sh` : compare `./scripts/bench.sh /usr` avec `du -xs --block-size=1` (écart vérifié : `0.000 %`) et lance `hyperfine` vs `dua` / `gdu`.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : spécifications internes détaillées, risques et parades.
 
-## Documentation
-
-Voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) pour les détails internes, les diagrammes et les garanties de sécurité.
+</details>

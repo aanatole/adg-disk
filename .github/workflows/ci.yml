@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Format, Clippy & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer la chaîne Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Vérifier le formatage
+        run: cargo fmt --all -- --check
+
+      - name: Vérifier Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Exécuter les tests du workspace
+        run: cargo test --workspace --locked
+
+      - name: Vérifier la compilation io_uring
+        run: cargo check -p cendre-core --features io-uring
+
+  package-tarball:
+    name: Archive portable Linux x86_64
+    needs: check
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer la chaîne Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Compiler les binaires release
+        run: cargo build --release --locked --workspace
+
+      - name: Assembler l'archive téléchargeable
+        run: |
+          mkdir -p dist/cendre-linux-x86_64/bin dist/cendre-linux-x86_64/packaging
+          cp target/release/cendre target/release/cendre-gui target/release/cendre-helper dist/cendre-linux-x86_64/bin/
+          strip dist/cendre-linux-x86_64/bin/*
+          cp -r packaging/arch dist/cendre-linux-x86_64/packaging/
+          cp scripts/install.sh dist/cendre-linux-x86_64/install.sh
+          chmod +x dist/cendre-linux-x86_64/install.sh
+          cp README.md dist/cendre-linux-x86_64/
+          tar -C dist -czf dist/cendre-linux-x86_64.tar.gz cendre-linux-x86_64
+          (cd dist && sha256sum cendre-linux-x86_64.tar.gz > SHA256SUMS-tarball.txt)
+          rm -rf dist/cendre-linux-x86_64
+
+      - name: Publier l'archive portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: cendre-linux-x86_64-tarball
+          path: |
+            dist/cendre-linux-x86_64.tar.gz
+            dist/SHA256SUMS-tarball.txt
+          retention-days: 30
+
+  package-arch:
+    name: Paquet Arch Linux (.pkg.tar.zst)
+    needs: check
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Construire le paquet Arch via makepkg
+        run: |
+          PKGVER=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir -p dist build_ctx
+          git archive --format=tar.gz --prefix="Cendre-${PKGVER}/" HEAD -o "build_ctx/cendre-${PKGVER}.tar.gz"
+          cp packaging/arch/PKGBUILD build_ctx/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" build_ctx/PKGBUILD
+          docker run --rm \
+            -v "$PWD/build_ctx:/build" \
+            -v "$PWD/dist:/out" \
+            archlinux:base-devel \
+            bash -euo pipefail -c '
+              pacman -Syu --noconfirm rust git
+              useradd -m builder
+              chown -R builder:builder /build
+              su - builder -c "cd /build && makepkg --noconfirm"
+              cp /build/cendre-*.pkg.tar.zst /out/
+              (cd /out && sha256sum cendre-*.pkg.tar.zst > SHA256SUMS-arch.txt)
+            '
+
+      - name: Publier le paquet Arch (.pkg.tar.zst)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cendre-archlinux-pkg
+          path: |
+            dist/cendre-*.pkg.tar.zst
+            dist/SHA256SUMS-arch.txt
+          retention-days: 30

@@ -1,0 +1,105 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Nom du tag de release (ex: v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-tarball:
+    name: Build archive portable x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer la chaîne Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Compiler et packager l'archive portable
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          cargo test --workspace --locked
+          cargo build --release --locked --workspace
+          mkdir -p "dist/cendre-${TAG}-x86_64-linux/bin" "dist/cendre-${TAG}-x86_64-linux/packaging"
+          cp target/release/cendre target/release/cendre-gui target/release/cendre-helper "dist/cendre-${TAG}-x86_64-linux/bin/"
+          strip "dist/cendre-${TAG}-x86_64-linux/bin/"*
+          cp -r packaging/arch "dist/cendre-${TAG}-x86_64-linux/packaging/"
+          cp scripts/install.sh "dist/cendre-${TAG}-x86_64-linux/install.sh"
+          chmod +x "dist/cendre-${TAG}-x86_64-linux/install.sh"
+          cp README.md "dist/cendre-${TAG}-x86_64-linux/"
+          tar -C dist -czf "dist/cendre-${TAG}-x86_64-linux.tar.gz" "cendre-${TAG}-x86_64-linux"
+          rm -rf "dist/cendre-${TAG}-x86_64-linux"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-tarball
+          path: dist/cendre-*-x86_64-linux.tar.gz
+
+  build-arch:
+    name: Build paquet Arch Linux (.pkg.tar.zst)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Construire le paquet Arch via makepkg
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          PKGVER="${TAG#v}"
+          mkdir -p dist build_ctx
+          git archive --format=tar.gz --prefix="Cendre-${PKGVER}/" HEAD -o "build_ctx/cendre-${PKGVER}.tar.gz"
+          cp packaging/arch/PKGBUILD build_ctx/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" build_ctx/PKGBUILD
+          docker run --rm \
+            -v "$PWD/build_ctx:/build" \
+            -v "$PWD/dist:/out" \
+            archlinux:base-devel \
+            bash -euo pipefail -c '
+              pacman -Syu --noconfirm rust git
+              useradd -m builder
+              chown -R builder:builder /build
+              su - builder -c "cd /build && makepkg --noconfirm"
+              cp /build/cendre-*.pkg.tar.zst /out/
+            '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-arch
+          path: dist/cendre-*.pkg.tar.zst
+
+  publish:
+    name: Publier la GitHub Release
+    needs: [build-tarball, build-arch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Générer les empreintes SHA256
+        run: |
+          cd artifacts
+          sha256sum cendre-* > SHA256SUMS.txt
+
+      - name: Créer la GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            artifacts/cendre-*
+            artifacts/SHA256SUMS.txt
