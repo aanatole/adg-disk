@@ -23,7 +23,7 @@ use crate::theme::{
     apply_cendre_theme,
 };
 use crate::views::growth::{GrowthViewState, draw_growth_view};
-use crate::views::live::draw_live_view;
+use crate::views::live::{LiveViewState, draw_live_view};
 use crate::views::programs::{ProgramsViewState, draw_programs_view};
 use crate::views::sources::{SourcesViewState, draw_sources_view};
 use crate::views::tree::{TreeViewState, draw_tree_view};
@@ -72,6 +72,7 @@ pub struct CendreApp {
     programs_state: ProgramsViewState,
     tree_state: TreeViewState,
     growth_state: GrowthViewState,
+    live_state: LiveViewState,
 }
 
 impl CendreApp {
@@ -102,6 +103,7 @@ impl CendreApp {
             programs_state: ProgramsViewState::default(),
             tree_state: TreeViewState::default(),
             growth_state: GrowthViewState::default(),
+            live_state: LiveViewState::default(),
         };
 
         app.try_load_cached(&default_root);
@@ -362,6 +364,9 @@ impl eframe::App for CendreApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_scan(&ctx);
+        if self.active_tab == ActiveTab::Live {
+            ctx.request_repaint_after(Duration::from_millis(1500));
+        }
         self.draw_cleanup_modal(&ctx);
 
         egui::Panel::top("cendre_topbar").show(ui, |ui| {
@@ -526,7 +531,7 @@ impl eframe::App for CendreApp {
                             self.growth_state.summary = Some(sum);
                         }
                     }
-                    ActiveTab::Live => draw_live_view(ui),
+                    ActiveTab::Live => draw_live_view(ui, &mut self.live_state),
                 }
             });
     }

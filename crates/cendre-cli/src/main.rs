@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use cendre_core::{
-    NodeId, ScanOptions, ScannerBackend, export_ncdu_json, format_bar, format_bytes,
+    NodeId, ScanOptions, ScannerBackend, export_ncdu_json, format_bar, format_bytes, format_rate,
     format_signed_bytes, scan, scan_open_deleted,
 };
 use cendre_helper::HelperClient;
@@ -15,8 +15,8 @@ use cendre_index::{
     save_pacman_cache, save_snapshot,
 };
 use cendre_sources::{
-    ActionLog, CleanupRequest, DetectorContext, PacmanDb, SystemCommandRunner, XdgResolver,
-    attribute_tree, execute_action, list_catalog, run_all_detectors, simulate_action,
+    ActionLog, CleanupRequest, DetectorContext, LiveIoMonitor, PacmanDb, SystemCommandRunner,
+    XdgResolver, attribute_tree, execute_action, list_catalog, run_all_detectors, simulate_action,
 };
 
 #[derive(Parser, Debug)]
@@ -164,6 +164,17 @@ enum Commands {
         /// Suppression définitive au lieu de la corbeille XDG
         #[arg(long)]
         permanent: bool,
+    },
+
+    /// Affiche les débits d'écriture en direct (cgroups v2, /proc/<pid>/io, fanotify)
+    Live {
+        /// Intervalle en secondes entre les relevés
+        #[arg(short = 'i', long, default_value_t = 2)]
+        interval: u64,
+
+        /// Nombre de relevés à effectuer (0 = continu jusqu'à Ctrl+C)
+        #[arg(short = 'n', long, default_value_t = 5)]
+        count: usize,
     },
 }
 
@@ -538,6 +549,59 @@ fn main() -> Result<()> {
                 format_bytes(res.bytes_freed),
                 res.message
             );
+        }
+        Commands::Live { interval, count } => {
+            let mut monitor = LiveIoMonitor::new();
+            let _ = monitor.sample();
+            let helper = HelperClient::connect(false).ok();
+            let mut last_seq = 0u64;
+
+            let iterations = if count == 0 { usize::MAX } else { count };
+            for i in 0..iterations {
+                std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
+                let snap = monitor.sample();
+                println!(
+                    "=== Relevé #{} (cgroups: {}, procs: {}, illisibles: {}) ===",
+                    i + 1,
+                    snap.cgroups.len(),
+                    snap.procs.len(),
+                    snap.unreadable_procs
+                );
+                println!("Top applications (cgroups v2) :");
+                for cg in snap.cgroups.iter().take(8) {
+                    println!(
+                        "  {:<24} W: {:<12} R: {:<12} (cumul W: {})",
+                        cg.name,
+                        format_rate(cg.write_bytes_per_sec),
+                        format_rate(cg.read_bytes_per_sec),
+                        format_bytes(cg.write_bytes_total),
+                    );
+                }
+                println!("Top processus (/proc/<pid>/io) :");
+                for pr in snap.procs.iter().take(8) {
+                    println!(
+                        "  PID {:<7} {:<16} W: {:<12} R: {:<12}",
+                        pr.pid,
+                        pr.comm,
+                        format_rate(pr.write_bytes_per_sec),
+                        format_rate(pr.read_bytes_per_sec),
+                    );
+                }
+                if let Some(ref client) = helper
+                    && let Ok(events) = client.recent_fanotify_events(last_seq)
+                    && !events.is_empty()
+                {
+                    println!("Événements fanotify récents :");
+                    for ev in events.iter().take(10) {
+                        last_seq = last_seq.max(ev.seq);
+                        println!(
+                            "  [{}] {} ({}) -> {}",
+                            ev.kind, ev.comm, ev.owner, ev.path
+                        );
+                    }
+                }
+                println!();
+            }
         }
     }
 

@@ -1,11 +1,14 @@
-//! Démon D-Bus privilégié `cendre-helper`.
+//! Démon D-Bus privilégié `cendre-helper` + surveillance `fanotify` optionnelle.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use clap::Parser;
 
 use cendre_helper::dbus_service::{BUS_NAME, CendreHelperService, FanotifyEventLog, OBJECT_PATH};
+use cendre_helper::fanotify::FanotifyWatcher;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -21,6 +24,14 @@ struct Args {
     /// Écouter sur le bus session utilisateur (tests locaux sans Polkit)
     #[arg(long)]
     session: bool,
+
+    /// Active la surveillance fanotify du système de fichiers
+    #[arg(long)]
+    fanotify_daemon: bool,
+
+    /// Racine du système de fichiers à surveiller avec fanotify
+    #[arg(long, default_value = "/")]
+    watch_path: PathBuf,
 }
 
 #[tokio::main]
@@ -34,6 +45,21 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
     let fanotify_log = Arc::new(Mutex::new(FanotifyEventLog::default()));
+    let stop_flag = Arc::new(AtomicBool::new(false));
+
+    if args.fanotify_daemon {
+        let watcher = FanotifyWatcher::new(
+            args.watch_path.clone(),
+            Arc::clone(&fanotify_log),
+            Arc::clone(&stop_flag),
+        );
+        std::thread::spawn(move || {
+            if let Err(err) = watcher.run() {
+                tracing::error!("fanotify arrêté : {err}");
+            }
+        });
+    }
+
     let enforce_polkit = !args.session && args.system;
     let service = CendreHelperService::new(enforce_polkit, fanotify_log);
 
@@ -54,6 +80,7 @@ async fn main() -> Result<()> {
         OBJECT_PATH,
         if args.session { "session" } else { "system" }
     );
-    std::future::pending::<()>().await;
+    tokio::signal::ctrl_c().await?;
+    stop_flag.store(true, Ordering::Relaxed);
     Ok(())
 }

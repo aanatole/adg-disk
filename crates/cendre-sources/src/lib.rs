@@ -3,6 +3,7 @@
 pub mod attribution;
 pub mod cleanup;
 pub mod detectors;
+pub mod live_io;
 pub mod markers;
 pub mod pacman;
 pub mod xdg;
@@ -16,6 +17,10 @@ pub use cleanup::{
 pub use detectors::{
     CommandOutput, CommandRunner, DetectorContext, SourceCategory, SourceDetailItem,
     SourceDetector, SourceFinding, SystemCommandRunner, run_all_detectors,
+};
+pub use live_io::{
+    CgroupIoRate, LiveIoMonitor, LiveIoSnapshot, ProcIoRate, normalize_cgroup_app_name,
+    parse_cgroup_io_stat, parse_proc_io,
 };
 pub use markers::{ProjectMarker, detect_project_marker};
 pub use pacman::{PackageInfo, PacmanDb};
