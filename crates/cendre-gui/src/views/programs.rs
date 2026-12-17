@@ -1,10 +1,12 @@
 //! Vue 2 : Programmes — taille, couche d'attribution et niveau de confiance.
 
-use cendre_core::format_bytes;
+use std::collections::HashMap;
+
+use cendre_core::{format_bytes, format_signed_bytes};
 use cendre_sources::{AliasTable, AttributionReport, OwnerLayer};
 use egui::RichText;
 
-use crate::theme::{ACCENT_EMBER, BG_PANEL, TEXT_MUTED, confidence_color};
+use crate::theme::{ACCENT_EMBER, BG_PANEL, DANGER_RED, OK_GREEN, TEXT_MUTED, confidence_color};
 
 #[derive(Default)]
 pub struct ProgramsViewState {
@@ -13,6 +15,7 @@ pub struct ProgramsViewState {
     pub alias_key_input: String,
     pub alias_owner_input: String,
     pub alias_status: Option<String>,
+    pub growth_by_owner: HashMap<String, i64>,
 }
 
 pub fn draw_programs_view(
@@ -86,6 +89,12 @@ pub fn draw_programs_view(
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(format!("{:>10} ({:>4.1}%)", format_bytes(prog.allocated_bytes), pct));
+                            if let Some(&delta) = state.growth_by_owner.get(&prog.name)
+                                && delta != 0
+                            {
+                                let col = if delta > 0 { DANGER_RED } else { OK_GREEN };
+                                ui.colored_label(col, format_signed_bytes(delta));
+                            }
                             ui.colored_label(
                                 confidence_color(prog.confidence),
                                 prog.confidence.label_fr(),

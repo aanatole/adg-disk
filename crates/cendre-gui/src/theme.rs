@@ -12,7 +12,6 @@ pub const ACCENT_AMBER: Color32 = Color32::from_rgb(240, 168, 66);
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(154, 161, 174);
 pub const OK_GREEN: Color32 = Color32::from_rgb(92, 198, 134);
 pub const WARN_YELLOW: Color32 = Color32::from_rgb(235, 193, 74);
-#[allow(dead_code)]
 pub const DANGER_RED: Color32 = Color32::from_rgb(225, 92, 92);
 
 pub fn apply_cendre_theme(ctx: &egui::Context) {
