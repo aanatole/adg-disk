@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🔥 Cendre
+<img src="packaging/arch/cendre.svg" alt="Logo Cendre" width="96" />
+
+# Cendre
 
 **Analyseur de stockage natif pour Arch Linux**  
 *Qu'est-ce qui remplit mon disque — et à quel programme cela appartient-il ?*

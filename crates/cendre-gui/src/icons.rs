@@ -55,10 +55,10 @@ impl Icon {
     ];
 }
 
-/// Peint le logo géométrique "Cendre" (badge sombre chaud + flamme bicolore).
+/// Peint le logo "Cendre" (Treemap Incandescent + emblème Arch en bas à droite).
 pub fn draw_flame_logo(painter: &Painter, rect: Rect) {
-    let badge_bg = Color32::from_rgb(38, 22, 18);
-    let badge_stroke = ACCENT_EMBER.gamma_multiply(0.5);
+    let badge_bg = Color32::from_rgb(20, 23, 32);
+    let badge_stroke = Color32::from_rgb(46, 52, 68);
     painter.rect_filled(rect, CornerRadius::same(8), badge_bg);
     painter.rect_stroke(
         rect,
@@ -73,31 +73,56 @@ pub fn draw_flame_logo(painter: &Painter, rect: Rect) {
             rect.min.y + ny * rect.height(),
         )
     };
+    let tile =
+        |x0: f32, y0: f32, x1: f32, y1: f32| -> Rect { Rect::from_min_max(p(x0, y0), p(x1, y1)) };
 
-    // Flamme externe (ambre / braise)
-    let outer = vec![
-        p(0.52, 0.16),
-        p(0.70, 0.38),
-        p(0.75, 0.58),
-        p(0.65, 0.78),
-        p(0.50, 0.84),
-        p(0.35, 0.78),
-        p(0.25, 0.58),
-        p(0.32, 0.36),
-        p(0.45, 0.44),
+    // Tuile dominante haut-gauche : braise + flamme ambre
+    painter.rect_filled(
+        tile(0.16, 0.16, 0.58, 0.58),
+        CornerRadius::same(3),
+        ACCENT_EMBER,
+    );
+    let flame_core = vec![
+        p(0.37, 0.23),
+        p(0.47, 0.37),
+        p(0.43, 0.49),
+        p(0.37, 0.52),
+        p(0.31, 0.49),
+        p(0.27, 0.37),
     ];
-    painter.add(Shape::convex_polygon(outer, ACCENT_EMBER, Stroke::NONE));
+    painter.add(Shape::convex_polygon(
+        flame_core,
+        ACCENT_AMBER,
+        Stroke::NONE,
+    ));
 
-    // Cœur interne plus clair
-    let inner = vec![
-        p(0.50, 0.42),
-        p(0.61, 0.57),
-        p(0.57, 0.74),
-        p(0.50, 0.79),
-        p(0.43, 0.74),
-        p(0.39, 0.57),
-    ];
-    painter.add(Shape::convex_polygon(inner, ACCENT_AMBER, Stroke::NONE));
+    // Tuiles ardoise intermédiaires
+    let slate_light = Color32::from_rgb(76, 86, 108);
+    let slate_mid = Color32::from_rgb(52, 60, 78);
+    painter.rect_filled(
+        tile(0.62, 0.16, 0.84, 0.43),
+        CornerRadius::same(2),
+        slate_light,
+    );
+    painter.rect_filled(
+        tile(0.62, 0.47, 0.84, 0.58),
+        CornerRadius::same(2),
+        slate_mid,
+    );
+    painter.rect_filled(
+        tile(0.16, 0.62, 0.45, 0.84),
+        CornerRadius::same(2),
+        slate_light,
+    );
+
+    // Tuile bas-droite : bleu Arch en diagonale de la flamme
+    let arch_bg = Color32::from_rgb(24, 42, 62);
+    let arch_blue = Color32::from_rgb(38, 168, 232);
+    painter.rect_filled(tile(0.49, 0.62, 0.84, 0.84), CornerRadius::same(2), arch_bg);
+    let arch_peak = vec![p(0.665, 0.65), p(0.76, 0.805), p(0.57, 0.805)];
+    painter.add(Shape::convex_polygon(arch_peak, arch_blue, Stroke::NONE));
+    let arch_notch = vec![p(0.665, 0.745), p(0.705, 0.81), p(0.625, 0.81)];
+    painter.add(Shape::convex_polygon(arch_notch, arch_bg, Stroke::NONE));
 }
 
 /// Alloue un carré `size x size` et y peint l'icône demandée.

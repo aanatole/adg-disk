@@ -20,9 +20,11 @@ fi
 if [[ "$MODE" == "user" ]]; then
     BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
     APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
     install -Dm755 "$SCRIPT_DIR/bin/cendre" "$BIN_DIR/cendre"
     install -Dm755 "$SCRIPT_DIR/bin/cendre-gui" "$BIN_DIR/cendre-gui"
     install -Dm644 "$SCRIPT_DIR/packaging/arch/cendre.desktop" "$APP_DIR/cendre.desktop"
+    install -Dm644 "$SCRIPT_DIR/packaging/arch/cendre.svg" "$ICON_DIR/cendre.svg"
     echo "Cendre installé dans $BIN_DIR (cendre, cendre-gui)."
     echo "Vérifiez que $BIN_DIR est dans votre PATH."
     echo "Pour installer aussi cendre-helper (D-Bus + Polkit + hook pacman), lancez : sudo ./install.sh --system"
@@ -44,6 +46,7 @@ else
     install -Dm644 "$SCRIPT_DIR/packaging/arch/org.cendre.Helper.service" /usr/share/dbus-1/system-services/org.cendre.Helper.service
     install -Dm644 "$SCRIPT_DIR/packaging/arch/org.cendre.helper.policy" /usr/share/polkit-1/actions/org.cendre.helper.policy
     install -Dm644 "$SCRIPT_DIR/packaging/arch/cendre.desktop" /usr/share/applications/cendre.desktop
+    install -Dm644 "$SCRIPT_DIR/packaging/arch/cendre.svg" /usr/share/icons/hicolor/scalable/apps/cendre.svg
     install -Dm644 "$SCRIPT_DIR/README.md" /usr/share/doc/cendre/README.md
     echo "Cendre installé sur le système (/usr/bin/cendre, cendre-gui, /usr/lib/cendre/cendre-helper)."
 fi

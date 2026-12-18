@@ -59,6 +59,8 @@ package() {
         "$pkgdir/usr/share/polkit-1/actions/org.cendre.helper.policy"
     install -Dm644 packaging/arch/cendre.desktop \
         "$pkgdir/usr/share/applications/cendre.desktop"
+    install -Dm644 packaging/arch/cendre.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/cendre.svg"
     install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
     install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
     install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
