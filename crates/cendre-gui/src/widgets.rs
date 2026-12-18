@@ -8,8 +8,8 @@ use egui::{
 
 use crate::icons::{Icon, draw_icon, paint_icon};
 use crate::theme::{
-    ACCENT_EMBER, ACCENT_EMBER_HOVER, BG_CANVAS, BG_CARD, BG_ELEVATED, BG_HOVER, BORDER_STRONG,
-    BORDER_SUBTLE, DANGER_RED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    ACCENT_EMBER, ACCENT_EMBER_HOVER, ACCENT_SKY, BG_CANVAS, BG_CARD, BG_ELEVATED, BG_HOVER,
+    BORDER_STRONG, BORDER_SUBTLE, DANGER_RED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
 pub fn card_frame() -> Frame {
@@ -29,10 +29,11 @@ pub fn subtle_card_frame() -> Frame {
 }
 
 pub fn kpi_card(ui: &mut Ui, label: &str, value: &str, subtitle: &str, accent: Color32) {
-    let resp = card_frame().show(ui, |ui| {
-        ui.set_min_height(64.0);
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width().max(110.0));
+        ui.set_min_height(66.0);
         ui.horizontal(|ui| {
-            let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.5, 56.0), Sense::hover());
+            let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.5, 58.0), Sense::hover());
             ui.painter()
                 .rect_filled(bar_rect, CornerRadius::same(2), accent);
             ui.add_space(4.0);
@@ -41,12 +42,136 @@ pub fn kpi_card(ui: &mut Ui, label: &str, value: &str, subtitle: &str, accent: C
                 ui.label(RichText::new(label).small().color(TEXT_MUTED));
                 ui.label(RichText::new(value).size(20.0).strong().color(TEXT_PRIMARY));
                 if !subtitle.is_empty() {
-                    ui.label(RichText::new(subtitle).small().color(TEXT_SECONDARY));
+                    ui.add(
+                        egui::Label::new(RichText::new(subtitle).small().color(TEXT_SECONDARY))
+                            .truncate(),
+                    );
                 }
             });
         });
     });
-    let _ = resp;
+}
+
+/// Bouton rond `(?)` avec infobulle détaillée au survol et retour au clic pour épingler.
+pub fn help_badge(
+    ui: &mut Ui,
+    pinned: bool,
+    title: &str,
+    what_it_is: &str,
+    delete_impact: &str,
+    safety_label: &str,
+    safety_color: Color32,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(19.0), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let active = pinned || response.hovered();
+
+    let fill = if active {
+        ACCENT_SKY.gamma_multiply(0.22)
+    } else {
+        BG_ELEVATED
+    };
+    let stroke_col = if active { ACCENT_SKY } else { BORDER_STRONG };
+    let text_col = if active { ACCENT_SKY } else { TEXT_SECONDARY };
+
+    ui.painter().circle(
+        rect.center(),
+        rect.width() * 0.45,
+        fill,
+        Stroke::new(1.0, stroke_col),
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "?",
+        egui::FontId::proportional(11.5),
+        text_col,
+    );
+
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(330.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(title).strong().color(TEXT_PRIMARY));
+            pill_badge(ui, safety_label, safety_color);
+        });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Qu'est-ce que c'est ?")
+                .small()
+                .strong()
+                .color(TEXT_MUTED),
+        );
+        ui.label(RichText::new(what_it_is).small().color(TEXT_PRIMARY));
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Effet de la suppression")
+                .small()
+                .strong()
+                .color(TEXT_MUTED),
+        );
+        ui.label(RichText::new(delete_impact).small().color(TEXT_SECONDARY));
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Clic pour épingler/masquer cette fiche")
+                .small()
+                .color(TEXT_MUTED),
+        );
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ColSpec {
+    Fixed(f32),
+    Flex(f32),
+}
+
+/// Calcule des rectangles de colonnes exactement alignés dans `row_rect`.
+pub fn table_columns_rects(row_rect: Rect, specs: &[ColSpec], gap: f32) -> Vec<Rect> {
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    let gaps_total = gap * (specs.len().saturating_sub(1) as f32);
+    let avail = (row_rect.width() - gaps_total).max(0.0);
+
+    let mut fixed_sum = 0.0f32;
+    let mut flex_min_sum = 0.0f32;
+    let mut flex_count = 0usize;
+    for &spec in specs {
+        match spec {
+            ColSpec::Fixed(w) => fixed_sum += w.max(0.0),
+            ColSpec::Flex(min_w) => {
+                flex_min_sum += min_w.max(0.0);
+                flex_count += 1;
+            }
+        }
+    }
+
+    let extra_for_flex = if flex_count > 0 {
+        (avail - fixed_sum - flex_min_sum).max(0.0) / (flex_count as f32)
+    } else {
+        0.0
+    };
+
+    let mut out = Vec::with_capacity(specs.len());
+    let mut x = row_rect.min.x;
+    for (idx, &spec) in specs.iter().enumerate() {
+        let mut w = match spec {
+            ColSpec::Fixed(fw) => fw.max(0.0),
+            ColSpec::Flex(min_w) => min_w.max(0.0) + extra_for_flex,
+        };
+        let remaining = (row_rect.max.x - x).max(0.0);
+        if idx + 1 == specs.len() && matches!(spec, ColSpec::Flex(_)) {
+            w = remaining;
+        } else {
+            w = w.min(remaining);
+        }
+        out.push(Rect::from_min_size(
+            Pos2::new(x, row_rect.min.y),
+            Vec2::new(w, row_rect.height()),
+        ));
+        x += w + gap;
+    }
+    out
 }
 
 pub fn pill_badge(ui: &mut Ui, text: &str, color: Color32) {
@@ -410,4 +535,31 @@ pub fn search_input(ui: &mut Ui, value: &mut String, hint: &str, width: f32) {
                 }
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_columns_rects_stay_within_bounds_and_non_overlapping() {
+        let row = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(600.0, 30.0));
+        let specs = [
+            ColSpec::Flex(120.0),
+            ColSpec::Fixed(90.0),
+            ColSpec::Fixed(110.0),
+            ColSpec::Fixed(100.0),
+        ];
+        let cols = table_columns_rects(row, &specs, 8.0);
+        assert_eq!(cols.len(), 4);
+        assert!((cols[0].width() - 276.0).abs() < 0.1);
+        assert!((cols[1].width() - 90.0).abs() < 0.1);
+        assert!((cols[2].width() - 110.0).abs() < 0.1);
+        assert!((cols[3].width() - 100.0).abs() < 0.1);
+        for w in cols.windows(2) {
+            assert!(w[0].max.x <= w[1].min.x);
+        }
+        assert!(cols[3].max.x <= row.max.x + 0.01);
+        assert!(table_columns_rects(row, &[], 8.0).is_empty());
+    }
 }

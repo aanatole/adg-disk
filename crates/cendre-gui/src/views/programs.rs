@@ -1,19 +1,22 @@
-//! Vue 2 : Programmes — taille, couche d'attribution et niveau de confiance.
+//! Vue 2 : Programmes — vue Maître-Détail plein écran, tableau aligné et inspecteur permanent.
 
 use std::collections::HashMap;
 
 use cendre_core::{format_bytes, format_signed_bytes};
-use cendre_sources::{AliasTable, AttributionReport, OwnerLayer};
-use egui::{Align, CornerRadius, CursorIcon, Layout, Margin, Pos2, Rect, RichText, Sense, Vec2};
+use cendre_sources::{AliasTable, AttributionReport, OwnerLayer, ProgramUsage};
+use egui::{
+    Align, Color32, CornerRadius, CursorIcon, Layout, Margin, Rect, RichText, Sense, UiBuilder,
+    Vec2,
+};
 
 use crate::icons::Icon;
 use crate::theme::{
-    ACCENT_EMBER, BG_ELEVATED, BG_HOVER, DANGER_RED, OK_GREEN, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY, WARN_YELLOW, confidence_color,
+    ACCENT_AMBER, ACCENT_EMBER, ACCENT_SKY, BG_ELEVATED, BG_HOVER, DANGER_RED, OK_GREEN,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, WARN_YELLOW, confidence_color,
 };
 use crate::widgets::{
-    card_frame, empty_state_card, filter_chip, kpi_card, pill_badge, primary_button, search_input,
-    status_dot, subtle_card_frame, usage_bar,
+    ColSpec, card_frame, empty_state_card, filter_chip, kpi_card, pill_badge, primary_button,
+    search_input, segmented_bar, status_dot, subtle_card_frame, table_columns_rects, usage_bar,
 };
 
 #[derive(Default)]
@@ -36,6 +39,28 @@ const LAYERS: [(OwnerLayer, &str); 6] = [
     (OwnerLayer::Orphan, "Orphelin"),
 ];
 
+fn layer_color(layer: OwnerLayer) -> Color32 {
+    match layer {
+        OwnerLayer::Pacman => OK_GREEN,
+        OwnerLayer::KnownSource => ACCENT_EMBER,
+        OwnerLayer::ProjectMarker => ACCENT_SKY,
+        OwnerLayer::Xdg => ACCENT_AMBER,
+        OwnerLayer::Observed => Color32::from_rgb(167, 139, 250),
+        OwnerLayer::Orphan => WARN_YELLOW,
+    }
+}
+
+fn layer_short(layer: OwnerLayer) -> &'static str {
+    match layer {
+        OwnerLayer::Pacman => "Paquet",
+        OwnerLayer::KnownSource => "Source",
+        OwnerLayer::ProjectMarker => "Projet",
+        OwnerLayer::Xdg => "XDG",
+        OwnerLayer::Observed => "Observé",
+        OwnerLayer::Orphan => "Orphelin",
+    }
+}
+
 pub fn draw_programs_view(
     ui: &mut egui::Ui,
     report: Option<&AttributionReport>,
@@ -51,9 +76,11 @@ pub fn draw_programs_view(
                     .color(TEXT_PRIMARY),
             );
             ui.label(
-                RichText::new("Attribution multi-couches des octets alloués par propriétaire")
-                    .small()
-                    .color(TEXT_SECONDARY),
+                RichText::new(
+                    "Attribution multi-couches des octets alloués et inspection détaillée",
+                )
+                .small()
+                .color(TEXT_SECONDARY),
             );
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -105,22 +132,16 @@ pub fn draw_programs_view(
         );
     });
 
-    ui.add_space(10.0);
-    ui.horizontal_wrapped(|ui| {
-        if filter_chip(ui, state.selected_layer.is_none(), "Tous", None).clicked() {
-            state.selected_layer = None;
-        }
-        for (layer, short_label) in LAYERS {
-            let selected = state.selected_layer == Some(layer);
-            if filter_chip(ui, selected, short_label, None).clicked() {
-                state.selected_layer = if selected { None } else { Some(layer) };
-            }
-        }
-    });
+    // Compteurs et sommes par couche
+    let mut layer_counts: HashMap<OwnerLayer, usize> = HashMap::new();
+    let mut layer_bytes: HashMap<OwnerLayer, u64> = HashMap::new();
+    for p in &report.programs {
+        *layer_counts.entry(p.layer).or_insert(0) += 1;
+        *layer_bytes.entry(p.layer).or_insert(0) += p.allocated_bytes;
+    }
 
-    ui.add_space(10.0);
     let query = state.filter_text.trim().to_lowercase();
-    let filtered: Vec<(usize, &cendre_sources::ProgramUsage)> = report
+    let filtered: Vec<(usize, &ProgramUsage)> = report
         .programs
         .iter()
         .enumerate()
@@ -130,6 +151,54 @@ pub fn draw_programs_view(
         })
         .collect();
 
+    // Auto-sélection du premier élément visible pour garder l'inspecteur utile
+    if !filtered.is_empty()
+        && state
+            .selected_program_idx
+            .is_none_or(|idx| !filtered.iter().any(|&(o, _)| o == idx))
+    {
+        state.selected_program_idx = Some(filtered[0].0);
+    }
+
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        if filter_chip(
+            ui,
+            state.selected_layer.is_none(),
+            &format!("Tous ({})", report.programs.len()),
+            None,
+        )
+        .clicked()
+        {
+            state.selected_layer = None;
+        }
+        for (layer, short_label) in LAYERS {
+            let count = *layer_counts.get(&layer).unwrap_or(&0);
+            if count == 0 {
+                continue;
+            }
+            let selected = state.selected_layer == Some(layer);
+            if filter_chip(
+                ui,
+                selected,
+                &format!("{short_label} ({count})"),
+                Some(layer_color(layer)),
+            )
+            .clicked()
+            {
+                state.selected_layer = if selected { None } else { Some(layer) };
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(format!("{} affichés", filtered.len()))
+                    .small()
+                    .color(TEXT_MUTED),
+            );
+        });
+    });
+
+    ui.add_space(8.0);
     let total_alloc = report.total_allocated_bytes.max(1) as f64;
     let max_prog_alloc = report
         .programs
@@ -138,43 +207,104 @@ pub fn draw_programs_view(
         .unwrap_or(1)
         .max(1) as f32;
 
-    let table_max_h = if state.selected_program_idx.is_some() {
-        310.0
+    let avail_w = ui.available_width();
+    let body_h = ui.available_height().max(300.0);
+
+    if avail_w >= 820.0 {
+        let gap = 12.0;
+        let left_w = ((avail_w - gap) * 0.62).max(460.0);
+        let right_w = (avail_w - gap - left_w).max(280.0);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(left_w, body_h),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    draw_programs_table(ui, &filtered, total_alloc, max_prog_alloc, body_h, state);
+                },
+            );
+            ui.add_space(gap);
+            ui.allocate_ui_with_layout(
+                Vec2::new(right_w, body_h),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    let selected_prog = state
+                        .selected_program_idx
+                        .and_then(|idx| report.programs.get(idx));
+                    draw_program_inspector(
+                        ui,
+                        selected_prog,
+                        total_alloc,
+                        &layer_bytes,
+                        body_h,
+                        state,
+                    );
+                },
+            );
+        });
     } else {
-        (ui.available_height() - 24.0).max(240.0)
-    };
+        draw_programs_table(ui, &filtered, total_alloc, max_prog_alloc, 320.0, state);
+        ui.add_space(10.0);
+        let selected_prog = state
+            .selected_program_idx
+            .and_then(|idx| report.programs.get(idx));
+        draw_program_inspector(ui, selected_prog, total_alloc, &layer_bytes, 240.0, state);
+    }
+}
+
+fn draw_programs_table(
+    ui: &mut egui::Ui,
+    filtered: &[(usize, &ProgramUsage)],
+    total_alloc: f64,
+    max_prog_alloc: f32,
+    panel_h: f32,
+    state: &mut ProgramsViewState,
+) {
+    const COL_SPECS: [ColSpec; 4] = [
+        ColSpec::Flex(160.0),
+        ColSpec::Fixed(86.0),
+        ColSpec::Fixed(116.0),
+        ColSpec::Fixed(116.0),
+    ];
 
     card_frame().inner_margin(Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let avail = ui.available_width();
-        let w_size = 132.0;
-        let w_growth = 90.0;
-        let w_bar = 96.0;
-        let w_conf = 96.0;
-        let w_layer = 136.0;
-        let w_name = (avail - w_size - w_growth - w_bar - w_conf - w_layer - 46.0).max(120.0);
+        ui.set_min_height((panel_h - 22.0).max(220.0));
 
-        // En-tête de tableau aligné
-        egui::Frame::new()
-            .fill(BG_ELEVATED)
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    header_cell(ui, w_name, Align::Min, "Programme");
-                    header_cell(ui, w_layer, Align::Min, "Couche");
-                    header_cell(ui, w_conf, Align::Min, "Confiance");
-                    header_cell(ui, w_bar, Align::Min, "Part relative");
-                    header_cell(ui, w_growth, Align::Max, "Croissance");
-                    header_cell(ui, w_size, Align::Max, "Alloué");
-                });
-            });
+        // En-tête aligné avec la zone interne (marge 12 px pour la scrollbar à droite)
+        let hdr_w = ui.available_width();
+        let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(hdr_w, 28.0), Sense::hover());
+        ui.painter()
+            .rect_filled(hdr_rect, CornerRadius::same(6), BG_ELEVATED);
+
+        let hdr_inner = Rect::from_min_max(
+            hdr_rect.min + Vec2::new(8.0, 0.0),
+            hdr_rect.max - Vec2::new(20.0, 0.0),
+        );
+        let hdr_cols = table_columns_rects(hdr_inner, &COL_SPECS, 8.0);
+        if hdr_cols.len() == 4 {
+            paint_header_cell(ui, hdr_cols[0], Align::Min, "Programme");
+            paint_header_cell(ui, hdr_cols[1], Align::Min, "Confiance");
+            paint_header_cell(ui, hdr_cols[2], Align::Min, "Part");
+            paint_header_cell(ui, hdr_cols[3], Align::Max, "Taille");
+        }
 
         ui.add_space(4.0);
-        let row_height = 30.0;
+        if filtered.is_empty() {
+            empty_state_card(
+                ui,
+                Icon::Search,
+                "Aucun programme",
+                "Aucun propriétaire ne correspond à votre recherche.",
+            );
+            return;
+        }
+
+        let row_height = 34.0;
+        let scroll_h = (panel_h - 68.0).max(160.0);
 
         egui::ScrollArea::vertical()
-            .max_height(table_max_h)
+            .auto_shrink([false, false])
+            .max_height(scroll_h)
             .show_rows(ui, row_height, filtered.len(), |ui, row_range| {
                 for row_idx in row_range {
                     let (orig_idx, prog) = filtered[row_idx];
@@ -182,6 +312,7 @@ pub fn draw_programs_view(
                     let pct = prog.allocated_bytes as f64 / total_alloc * 100.0;
                     let rel = prog.allocated_bytes as f32 / max_prog_alloc;
                     let conf_col = confidence_color(prog.confidence);
+                    let l_col = layer_color(prog.layer);
 
                     let row_w = ui.available_width();
                     let (row_rect, row_resp) =
@@ -201,7 +332,7 @@ pub fn draw_programs_view(
                         ui.painter().rect_filled(
                             row_rect,
                             CornerRadius::same(6),
-                            BG_ELEVATED.gamma_multiply(0.42),
+                            BG_ELEVATED.gamma_multiply(0.38),
                         );
                     }
 
@@ -212,183 +343,248 @@ pub fn draw_programs_view(
                         }
                     }
 
-                    let inner = row_rect.shrink2(Vec2::new(8.0, 2.0));
-                    let mut child_ui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(inner)
+                    let row_inner = row_rect.shrink2(Vec2::new(8.0, 2.0));
+                    let cols = table_columns_rects(row_inner, &COL_SPECS, 8.0);
+                    if cols.len() != 4 {
+                        continue;
+                    }
+
+                    // Col 0 : point couleur couche + nom + tag couche discret
+                    let mut c0 = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(cols[0])
                             .layout(Layout::left_to_right(Align::Center)),
                     );
-
-                    child_ui.allocate_ui_with_layout(
-                        Vec2::new(w_name, inner.height()),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&prog.name).strong().color(if selected {
-                                        ACCENT_EMBER
-                                    } else {
-                                        TEXT_PRIMARY
-                                    }),
-                                )
-                                .truncate(),
-                            );
-                        },
+                    c0.set_clip_rect(cols[0]);
+                    status_dot(&mut c0, l_col, 7.0);
+                    c0.add(
+                        egui::Label::new(RichText::new(&prog.name).strong().color(if selected {
+                            ACCENT_EMBER
+                        } else {
+                            TEXT_PRIMARY
+                        }))
+                        .truncate(),
                     );
-                    child_ui.allocate_ui_with_layout(
-                        Vec2::new(w_layer, inner.height()),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(prog.layer.label_fr())
-                                        .small()
-                                        .color(TEXT_SECONDARY),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
-                    child_ui.allocate_ui_with_layout(
-                        Vec2::new(w_conf, inner.height()),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            pill_badge(ui, prog.confidence.label_fr(), conf_col);
-                        },
-                    );
-                    child_ui.allocate_ui_with_layout(
-                        Vec2::new(w_bar, inner.height()),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            usage_bar(ui, rel, w_bar - 12.0, 6.0, conf_col);
-                        },
-                    );
-                    child_ui.allocate_ui_with_layout(
-                        Vec2::new(w_growth, inner.height()),
-                        Layout::right_to_left(Align::Center),
-                        |ui| {
-                            if let Some(&delta) = state.growth_by_owner.get(&prog.name)
-                                && delta != 0
-                            {
-                                let col = if delta > 0 { DANGER_RED } else { OK_GREEN };
-                                ui.label(
-                                    RichText::new(format_signed_bytes(delta))
-                                        .monospace()
-                                        .small()
-                                        .color(col),
-                                );
-                            } else {
-                                ui.label(RichText::new("-").small().color(TEXT_MUTED));
-                            }
-                        },
-                    );
-                    child_ui.allocate_ui_with_layout(
-                        Vec2::new(w_size, inner.height()),
-                        Layout::right_to_left(Align::Center),
-                        |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} ({pct:.1}%)",
-                                    format_bytes(prog.allocated_bytes)
-                                ))
-                                .monospace()
-                                .small()
-                                .strong()
-                                .color(TEXT_PRIMARY),
-                            );
-                        },
+                    c0.label(
+                        RichText::new(layer_short(prog.layer))
+                            .small()
+                            .color(TEXT_MUTED),
                     );
 
-                    let _ = Pos2::ZERO;
-                    let _ = Rect::NOTHING;
-                }
-            });
-    });
-
-    if let Some(idx) = state.selected_program_idx
-        && let Some(prog) = report.programs.get(idx)
-    {
-        ui.add_space(10.0);
-        card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&prog.name)
-                        .size(16.0)
-                        .strong()
-                        .color(TEXT_PRIMARY),
-                );
-                pill_badge(ui, prog.layer.label_fr(), TEXT_SECONDARY);
-                pill_badge(
-                    ui,
-                    prog.confidence.label_fr(),
-                    confidence_color(prog.confidence),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "Alloué : {} | Apparent : {} | {} entrées",
-                            format_bytes(prog.allocated_bytes),
-                            format_bytes(prog.apparent_bytes),
-                            prog.entry_count
-                        ))
-                        .small()
-                        .monospace()
-                        .color(TEXT_SECONDARY),
+                    // Col 1 : badge confiance
+                    let mut c1 = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(cols[1])
+                            .layout(Layout::left_to_right(Align::Center)),
                     );
-                });
-            });
+                    c1.set_clip_rect(cols[1]);
+                    pill_badge(&mut c1, prog.confidence.label_fr(), conf_col);
 
-            if !prog.top_paths.is_empty() {
-                ui.add_space(6.0);
-                subtle_card_frame().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    for (path, size) in &prog.top_paths {
-                        ui.horizontal(|ui| {
-                            status_dot(ui, ACCENT_EMBER, 6.0);
-                            ui.label(RichText::new(path).monospace().small().color(TEXT_PRIMARY));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format_bytes(*size))
-                                        .monospace()
-                                        .small()
-                                        .color(TEXT_SECONDARY),
-                                );
-                            });
-                        });
-                    }
-                });
-            }
-
-            if prog.layer == OwnerLayer::Xdg {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Corriger l'alias XDG :")
+                    // Col 2 : barre de part + pourcentage
+                    let mut c2 = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(cols[2])
+                            .layout(Layout::left_to_right(Align::Center)),
+                    );
+                    c2.set_clip_rect(cols[2]);
+                    usage_bar(&mut c2, rel, 60.0, 6.0, conf_col);
+                    c2.label(
+                        RichText::new(format!("{pct:>4.1}%"))
+                            .monospace()
                             .small()
                             .color(TEXT_SECONDARY),
                     );
-                    subtle_card_frame()
+
+                    // Col 3 : taille allouée (+ delta si dispo)
+                    let mut c3 = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(cols[3])
+                            .layout(Layout::right_to_left(Align::Center)),
+                    );
+                    c3.set_clip_rect(cols[3]);
+                    c3.label(
+                        RichText::new(format_bytes(prog.allocated_bytes))
+                            .monospace()
+                            .small()
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    if let Some(&delta) = state.growth_by_owner.get(&prog.name)
+                        && delta != 0
+                    {
+                        let col = if delta > 0 { DANGER_RED } else { OK_GREEN };
+                        c3.label(
+                            RichText::new(format_signed_bytes(delta))
+                                .monospace()
+                                .small()
+                                .color(col),
+                        );
+                    }
+                }
+            });
+    });
+}
+
+fn draw_program_inspector(
+    ui: &mut egui::Ui,
+    prog: Option<&ProgramUsage>,
+    total_alloc: f64,
+    layer_bytes: &HashMap<OwnerLayer, u64>,
+    panel_h: f32,
+    state: &mut ProgramsViewState,
+) {
+    card_frame().inner_margin(Margin::same(14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_min_height((panel_h - 30.0).max(200.0));
+
+        let Some(prog) = prog else {
+            empty_state_card(
+                ui,
+                Icon::Programs,
+                "Aucun programme sélectionné",
+                "Cliquez sur une ligne du tableau pour afficher ses emplacements.",
+            );
+            return;
+        };
+
+        let conf_col = confidence_color(prog.confidence);
+        let l_col = layer_color(prog.layer);
+        let pct = prog.allocated_bytes as f64 / total_alloc * 100.0;
+
+        ui.label(
+            RichText::new(&prog.name)
+                .size(17.5)
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            pill_badge(ui, prog.layer.label_fr(), l_col);
+            pill_badge(ui, prog.confidence.label_fr(), conf_col);
+        });
+
+        ui.add_space(10.0);
+        subtle_card_frame()
+            .inner_margin(Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.columns(2, |cols| {
+                    metric_pair(&mut cols[0], "Alloué", &format_bytes(prog.allocated_bytes));
+                    metric_pair(&mut cols[1], "Part du disque", &format!("{pct:.2}%"));
+                });
+                ui.add_space(6.0);
+                ui.columns(2, |cols| {
+                    metric_pair(&mut cols[0], "Apparent", &format_bytes(prog.apparent_bytes));
+                    metric_pair(&mut cols[1], "Entrées", &prog.entry_count.to_string());
+                });
+                if let Some(&delta) = state.growth_by_owner.get(&prog.name)
+                    && delta != 0
+                {
+                    ui.add_space(6.0);
+                    let col = if delta > 0 { DANGER_RED } else { OK_GREEN };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Croissance :").small().color(TEXT_MUTED));
+                        ui.label(
+                            RichText::new(format_signed_bytes(delta))
+                                .monospace()
+                                .small()
+                                .strong()
+                                .color(col),
+                        );
+                    });
+                }
+            });
+
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("Principaux emplacements")
+                .small()
+                .strong()
+                .color(TEXT_SECONDARY),
+        );
+        ui.add_space(4.0);
+
+        let paths_max_h = if prog.layer == OwnerLayer::Xdg {
+            (panel_h - 335.0).max(90.0)
+        } else {
+            (panel_h - 245.0).max(110.0)
+        };
+
+        subtle_card_frame()
+            .inner_margin(Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt("prog_inspector_paths")
+                    .auto_shrink([false, false])
+                    .max_height(paths_max_h)
+                    .show(ui, |ui| {
+                        if prog.top_paths.is_empty() {
+                            ui.label(
+                                RichText::new("Aucun chemin détaillé enregistré.")
+                                    .small()
+                                    .color(TEXT_MUTED),
+                            );
+                        }
+                        for (path, size) in &prog.top_paths {
+                            ui.horizontal(|ui| {
+                                status_dot(ui, l_col, 6.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(path).monospace().small().color(TEXT_PRIMARY),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(path);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(format_bytes(*size))
+                                            .monospace()
+                                            .small()
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                });
+                            });
+                            ui.add_space(2.0);
+                        }
+                    });
+            });
+
+        if prog.layer == OwnerLayer::Xdg {
+            ui.add_space(8.0);
+            subtle_card_frame()
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new("Corriger l'alias XDG")
+                            .small()
+                            .strong()
+                            .color(TEXT_SECONDARY),
+                    );
+                    ui.add_space(4.0);
+                    let field_w = ui.available_width().max(120.0);
+                    card_frame()
                         .inner_margin(Margin::symmetric(8, 4))
                         .show(ui, |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.alias_key_input)
                                     .frame(egui::Frame::NONE)
                                     .hint_text("clé dossier (ex: .mozilla)")
-                                    .desired_width(150.0),
+                                    .desired_width(field_w - 16.0),
                             );
                         });
-                    subtle_card_frame()
+                    card_frame()
                         .inner_margin(Margin::symmetric(8, 4))
                         .show(ui, |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.alias_owner_input)
                                     .frame(egui::Frame::NONE)
-                                    .hint_text("programme")
-                                    .desired_width(150.0),
+                                    .hint_text("programme cible")
+                                    .desired_width(field_w - 16.0),
                             );
                         });
-                    if primary_button(ui, "Enregistrer alias").clicked()
+                    if primary_button(ui, "Enregistrer l'alias").clicked()
                         && !state.alias_key_input.trim().is_empty()
                         && !state.alias_owner_input.trim().is_empty()
                     {
@@ -411,22 +607,54 @@ pub fn draw_programs_view(
                             }
                         }
                     }
+                    if let Some(msg) = &state.alias_status {
+                        ui.label(RichText::new(msg).small().color(TEXT_MUTED));
+                    }
                 });
-                if let Some(msg) = &state.alias_status {
-                    ui.label(RichText::new(msg).small().color(TEXT_MUTED));
-                }
-            }
-        });
-    }
+        }
+
+        // Répartition globale par couche en pied d'inspecteur
+        let mut layer_segs: Vec<(&str, u64, Color32)> = LAYERS
+            .iter()
+            .filter_map(|&(layer, label)| {
+                let bytes = *layer_bytes.get(&layer).unwrap_or(&0);
+                (bytes > 0).then(|| (label, bytes, layer_color(layer)))
+            })
+            .collect();
+        layer_segs.sort_unstable_by_key(|s| std::cmp::Reverse(s.1));
+        if !layer_segs.is_empty() {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new("Répartition globale par couche")
+                    .small()
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(4.0);
+            segmented_bar(ui, &layer_segs, 8.0);
+        }
+    });
 }
 
-fn header_cell(ui: &mut egui::Ui, width: f32, align: Align, text: &str) {
+fn paint_header_cell(ui: &mut egui::Ui, rect: Rect, align: Align, text: &str) {
     let layout = if align == Align::Max {
         Layout::right_to_left(Align::Center)
     } else {
         Layout::left_to_right(Align::Center)
     };
-    ui.allocate_ui_with_layout(Vec2::new(width, 18.0), layout, |ui| {
-        ui.label(RichText::new(text).small().strong().color(TEXT_MUTED));
+    let mut cell = ui.new_child(UiBuilder::new().max_rect(rect).layout(layout));
+    cell.set_clip_rect(rect);
+    cell.label(RichText::new(text).small().strong().color(TEXT_MUTED));
+}
+
+fn metric_pair(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.label(RichText::new(label).small().color(TEXT_MUTED));
+        ui.label(
+            RichText::new(value)
+                .monospace()
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
     });
 }
