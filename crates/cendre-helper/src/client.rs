@@ -1,7 +1,12 @@
 //! Client D-Bus réutilisable par `cendre-cli` et `cendre-gui`.
 
-use anyhow::{Context, Result};
-use cendre_sources::{CleanupRequest, DryRunResult, ExecutionResult, SourceFinding};
+use std::path::PathBuf;
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use cendre_sources::{
+    CleanupActionId, CleanupRequest, DryRunResult, ExecutionResult, SourceFinding,
+};
 
 use crate::dbus_service::FanotifyEventDto;
 
@@ -85,5 +90,95 @@ impl HelperClient {
 
     pub fn fanotify_status(&self) -> Result<(bool, u64)> {
         Ok(self.rt.block_on(self.proxy.fanotify_status())?)
+    }
+}
+
+/// Exécute en secours une action système whitelistée via `pkexec` (aucun chemin libre).
+pub fn execute_via_pkexec(req: &CleanupRequest) -> Result<ExecutionResult> {
+    let id = CleanupActionId::parse(&req.action_id)
+        .ok_or_else(|| anyhow::anyhow!("action non whitelistée : {}", req.action_id))?;
+    if !id.allowed_in_root_helper() {
+        bail!(
+            "action réservée à l'espace utilisateur (interdite via pkexec) : {}",
+            req.action_id
+        );
+    }
+    if req.path.is_some() {
+        bail!("aucun chemin libre n'est autorisé pour les actions système privilégiées");
+    }
+
+    let helper_bin = resolve_helper_binary()?;
+    let mut cmd = Command::new("pkexec");
+    cmd.arg(&helper_bin)
+        .arg("--exec-whitelisted")
+        .arg(id.as_str());
+    if let Some(k) = req.keep_count {
+        cmd.arg("--keep-count").arg(k.to_string());
+    }
+
+    let out = cmd
+        .output()
+        .with_context(|| format!("échec de lancement de pkexec {}", helper_bin.display()))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if stderr.is_empty() {
+            bail!(
+                "pkexec a échoué (statut {}, annulation ou erreur d'autorisation)",
+                out.status
+            );
+        }
+        bail!("pkexec : {stderr}");
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: ExecutionResult = serde_json::from_str(stdout.trim())
+        .with_context(|| format!("réponse JSON invalide de cendre-helper : {stdout}"))?;
+    Ok(parsed)
+}
+
+fn resolve_helper_binary() -> Result<PathBuf> {
+    let system_bin = PathBuf::from("/usr/lib/cendre/cendre-helper");
+    if system_bin.exists() {
+        return Ok(system_bin);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("cendre-helper");
+        if sibling.exists() {
+            return Ok(sibling);
+        }
+    }
+    bail!("binaire /usr/lib/cendre/cendre-helper introuvable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkexec_rejects_unlisted_and_free_path_requests() {
+        let err_unlisted = execute_via_pkexec(&CleanupRequest {
+            action_id: "shell_exec".into(),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(err_unlisted.to_string().contains("non whitelistée"));
+
+        let err_user = execute_via_pkexec(&CleanupRequest {
+            action_id: "move_to_trash".into(),
+            path: Some(PathBuf::from("/tmp/x")),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(err_user.to_string().contains("interdite"));
+
+        let err_path = execute_via_pkexec(&CleanupRequest {
+            action_id: "paccache_keep2".into(),
+            path: Some(PathBuf::from("/var/cache/pacman/pkg")),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(err_path.to_string().contains("aucun chemin libre"));
     }
 }

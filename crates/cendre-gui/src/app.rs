@@ -6,22 +6,24 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use cendre_core::{NodeId, ScanOptions, ScanProgress, ScanTree, format_bytes, scan};
-use cendre_helper::HelperClient;
+use cendre_helper::{HelperClient, execute_via_pkexec};
 use cendre_index::{
     HistoryStore, IndexPaths, load_attribution_cache, load_observed_creators_for_uid,
     load_pacman_db_smart, load_snapshot, save_attribution_cache, save_snapshot,
 };
 use cendre_sources::{
-    ActionLog, ActionLogEntry, AttributionReport, CleanupRequest, DetectorContext, DryRunResult,
-    ExecutionResult, PacmanDb, SafetyLevel, SourceFinding, SystemCommandRunner, XdgResolver,
-    attribute_tree, execute_action, run_all_detectors, simulate_action,
+    ActionLog, ActionLogEntry, AttributionReport, CleanupActionId, CleanupRequest, DetectorContext,
+    DryRunResult, ExecutionResult, PacmanDb, SafetyLevel, SourceFinding, SystemCommandRunner,
+    XdgResolver, attribute_tree, execute_action, run_all_detectors, simulate_action,
 };
-use egui::{Align, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
+use egui::{
+    Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2,
+};
 
 use crate::icons::{Icon, draw_flame_logo, draw_icon, paint_icon};
 use crate::theme::{
-    ACCENT_EMBER, BG_CANVAS, BG_SIDEBAR, BORDER_SUBTLE, DANGER_RED, OK_GREEN, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY, WARN_YELLOW, apply_cendre_theme,
+    ACCENT_EMBER, BG_CANVAS, BG_ELEVATED, BG_SIDEBAR, BORDER_SUBTLE, DANGER_RED, OK_GREEN,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, WARN_YELLOW, apply_cendre_theme,
 };
 use crate::views::growth::{GrowthViewState, draw_growth_view};
 use crate::views::live::{LiveViewState, draw_live_view};
@@ -29,8 +31,9 @@ use crate::views::programs::{ProgramsViewState, draw_programs_view};
 use crate::views::sources::{SourcesViewState, draw_sources_view};
 use crate::views::tree::{TreeViewState, draw_tree_view};
 use crate::widgets::{
-    card_frame, danger_button, danger_icon_button, pill_badge, primary_button, primary_icon_button,
-    secondary_button, sidebar_nav_item, status_dot, subtle_card_frame,
+    card_frame, copy_button, danger_button, danger_icon_button, modal_frame, pill_badge,
+    primary_button, primary_icon_button, secondary_button, sidebar_nav_item, status_dot,
+    subtle_card_frame,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,7 @@ pub struct CendreApp {
     attribution: Option<AttributionReport>,
     pacman_db: Arc<PacmanDb>,
     last_error: Option<String>,
+    last_cleanup_notice: Option<(String, u64)>,
     scan_handle: Option<ScanHandle>,
     index_paths: IndexPaths,
     helper_available: bool,
@@ -113,6 +117,7 @@ impl CendreApp {
             attribution: None,
             pacman_db: Arc::new(PacmanDb::default()),
             last_error: None,
+            last_cleanup_notice: None,
             scan_handle: None,
             index_paths,
             helper_available: false,
@@ -241,7 +246,58 @@ impl CendreApp {
         self.scan_handle = Some(ScanHandle { progress, rx });
     }
 
-    fn open_cleanup_modal(&mut self, req: CleanupRequest) {
+    fn probe_helper(&mut self) {
+        if self.helper_probe_rx.is_some() {
+            return;
+        }
+        let (helper_tx, helper_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = helper_tx.send(HelperClient::is_system_available());
+        });
+        self.helper_probe_rx = Some(helper_rx);
+    }
+
+    fn apply_local_cleanup_update(&mut self, req: &CleanupRequest, res: &ExecutionResult) {
+        if let Some(target_path) = &req.path {
+            if let Some(tree) = &self.tree {
+                self.tree_state
+                    .marked_nodes
+                    .retain(|&nid| tree.node_path(nid) != *target_path);
+            }
+            for finding in &mut self.findings {
+                let mut removed_bytes = 0u64;
+                finding.items.retain(|item| {
+                    if item.path.as_ref() == Some(target_path) {
+                        removed_bytes = removed_bytes.saturating_add(item.allocated_bytes);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                finding.paths.retain(|p| p != target_path);
+                if removed_bytes > 0 {
+                    finding.allocated_bytes = finding.allocated_bytes.saturating_sub(removed_bytes);
+                    finding.apparent_bytes = finding.apparent_bytes.saturating_sub(removed_bytes);
+                }
+            }
+            self.findings
+                .retain(|f| f.allocated_bytes > 0 || !f.items.is_empty());
+        } else {
+            for finding in &mut self.findings {
+                if finding.action_id.as_deref() == Some(req.action_id.as_str()) {
+                    let delta = res.bytes_freed.min(finding.allocated_bytes);
+                    finding.allocated_bytes = finding.allocated_bytes.saturating_sub(delta);
+                    finding.apparent_bytes = finding.apparent_bytes.saturating_sub(delta);
+                }
+            }
+        }
+        self.last_cleanup_notice = Some((res.message.clone(), res.bytes_freed));
+    }
+
+    fn open_cleanup_modal(&mut self, mut req: CleanupRequest) {
+        if CleanupActionId::parse(&req.action_id).is_some_and(|id| id.allowed_in_root_helper()) {
+            req.path = None;
+        }
         let title = req.action_id.clone();
         let pacman = Arc::clone(&self.pacman_db);
         let idx_paths = self.index_paths.clone();
@@ -254,7 +310,7 @@ impl CendreApp {
             };
             let res = simulate_action(&req, &db)
                 .map(|dry| (req, dry))
-                .map_err(|e| e.to_string());
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(res);
         });
         self.cleanup_modal = Some(CleanupModalState::Simulating { title, rx });
@@ -264,6 +320,20 @@ impl CendreApp {
         let Some(state) = self.cleanup_modal.take() else {
             return;
         };
+
+        // Voile d'assombrissement derrière la fenêtre modale
+        let screen_rect = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("cendre_modal_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen_rect.min)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(screen_rect.size(), Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(6, 8, 12, 175),
+                );
+            });
 
         let mut next_state: Option<CleanupModalState> = None;
 
@@ -288,16 +358,34 @@ impl CendreApp {
                 } else {
                     let mut keep = true;
                     egui::Window::new(format!("Simulation — {title}"))
+                        .id(egui::Id::unique("cendre_cleanup_sim_modal"))
+                        .order(egui::Order::Foreground)
+                        .title_bar(false)
                         .collapsible(false)
                         .resizable(false)
-                        .frame(card_frame().inner_margin(Margin::same(18)))
+                        .frame(modal_frame(None))
                         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                         .show(ctx, |ui| {
-                            ui.set_min_width(340.0);
+                            ui.set_min_width(360.0);
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label("Simulation de l'action en cours...");
+                                ui.add_space(4.0);
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("Simulation : {title}"))
+                                            .size(16.0)
+                                            .strong()
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                    ui.label(
+                                        RichText::new("Calcul de la commande et du gain estimé...")
+                                            .small()
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                });
                             });
+                            ui.add_space(14.0);
+                            ui.separator();
                             ui.add_space(10.0);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if secondary_button(ui, "Annuler").clicked() {
@@ -325,9 +413,10 @@ impl CendreApp {
                         match res {
                             Ok(exec_res) => {
                                 self.recent_logs = ActionLog::default_user().read_recent(30);
-                                self.tree_state.trash_feedback = Some(exec_res.message);
+                                self.tree_state.trash_feedback = Some(exec_res.message.clone());
+                                self.apply_local_cleanup_update(&request, &exec_res);
+                                self.probe_helper();
                                 keep_open = false;
-                                self.start_scan();
                             }
                             Err(err) => {
                                 status_message = Some(format!("Erreur : {err}"));
@@ -340,13 +429,85 @@ impl CendreApp {
                 }
 
                 if keep_open {
+                    let accent_border = permanent_override.then(|| DANGER_RED.gamma_multiply(0.75));
+                    let is_running = executing.is_some();
                     egui::Window::new(format!("Confirmation — {}", dry_run.title))
+                        .id(egui::Id::unique("cendre_cleanup_ready_modal"))
+                        .order(egui::Order::Foreground)
+                        .title_bar(false)
                         .collapsible(false)
                         .resizable(false)
-                        .frame(card_frame().inner_margin(Margin::same(18)))
+                        .frame(modal_frame(accent_border))
                         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                         .show(ctx, |ui| {
-                            ui.set_min_width(520.0);
+                            ui.set_min_width(540.0);
+                            ui.set_max_width(600.0);
+
+                            // En-tête personnalisé de la modale
+                            ui.horizontal(|ui| {
+                                let badge_col = if permanent_override {
+                                    DANGER_RED
+                                } else {
+                                    ACCENT_EMBER
+                                };
+                                let (icon_bg, _) =
+                                    ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                                ui.painter().rect_filled(
+                                    icon_bg,
+                                    CornerRadius::same(8),
+                                    if permanent_override {
+                                        DANGER_RED.gamma_multiply(0.16)
+                                    } else {
+                                        BG_ELEVATED
+                                    },
+                                );
+                                draw_icon(
+                                    ui.painter(),
+                                    icon_bg.shrink(6.0),
+                                    if dry_run.requires_root {
+                                        Icon::Shield
+                                    } else {
+                                        Icon::Trash
+                                    },
+                                    badge_col,
+                                );
+                                ui.add_space(4.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.label(
+                                        RichText::new("Confirmer le nettoyage")
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.label(
+                                        RichText::new(&dry_run.title)
+                                            .size(17.5)
+                                            .strong()
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.add_enabled_ui(!is_running, |ui| {
+                                        let (r, resp) = ui
+                                            .allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                                        draw_icon(
+                                            ui.painter(),
+                                            r.shrink(4.0),
+                                            Icon::Close,
+                                            TEXT_SECONDARY,
+                                        );
+                                        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
+                                        {
+                                            keep_open = false;
+                                        }
+                                    });
+                                });
+                            });
+
+                            ui.add_space(10.0);
+                            ui.separator();
+                            ui.add_space(10.0);
+
                             ui.horizontal_wrapped(|ui| {
                                 let safety_col = match dry_run.safety {
                                     SafetyLevel::Safe => OK_GREEN,
@@ -378,7 +539,7 @@ impl CendreApp {
                                 );
                             });
 
-                            ui.add_space(10.0);
+                            ui.add_space(12.0);
                             ui.label(
                                 RichText::new("Commande exacte")
                                     .small()
@@ -387,15 +548,27 @@ impl CendreApp {
                             );
                             subtle_card_frame().show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(
-                                    RichText::new(&dry_run.exact_command)
-                                        .monospace()
-                                        .color(TEXT_PRIMARY),
-                                );
+                                ui.horizontal(|ui| {
+                                    let cmd_w = (ui.available_width() - 34.0).max(160.0);
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(cmd_w, 0.0),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(&dry_run.exact_command)
+                                                    .monospace()
+                                                    .color(TEXT_PRIMARY),
+                                            );
+                                        },
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                        copy_button(ui, &dry_run.exact_command);
+                                    });
+                                });
                             });
 
                             if !dry_run.details.trim().is_empty() {
-                                ui.add_space(6.0);
+                                ui.add_space(8.0);
                                 ui.label(
                                     RichText::new(&dry_run.details)
                                         .small()
@@ -431,11 +604,39 @@ impl CendreApp {
 
                             if let Some(msg) = &status_message {
                                 ui.add_space(8.0);
-                                ui.label(RichText::new(msg).color(WARN_YELLOW));
+                                let is_err = msg.starts_with("Erreur");
+                                let msg_col = if is_err { DANGER_RED } else { WARN_YELLOW };
+                                Frame::new()
+                                    .fill(msg_col.gamma_multiply(0.12))
+                                    .stroke(Stroke::new(1.0, msg_col.gamma_multiply(0.45)))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::symmetric(10, 7))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            let tw = (ui.available_width() - 34.0).max(160.0);
+                                            ui.allocate_ui_with_layout(
+                                                Vec2::new(tw, 0.0),
+                                                Layout::top_down(Align::Min),
+                                                |ui| {
+                                                    ui.label(RichText::new(msg).small().color(msg_col));
+                                                },
+                                            );
+                                            if is_err {
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        copy_button(ui, msg);
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    });
                             }
 
-                            ui.add_space(12.0);
-                            let is_running = executing.is_some();
+                            ui.add_space(14.0);
+                            ui.separator();
+                            ui.add_space(10.0);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let can_run =
                                     !is_running && dry_run.active_process_warning.is_none();
@@ -446,19 +647,42 @@ impl CendreApp {
                                         primary_button(ui, "Exécuter")
                                     };
                                     if run_resp.clicked() {
-                                        let req_bg = request.clone();
+                                        let mut req_bg = request.clone();
                                         let requires_root = dry_run.requires_root;
+                                        if requires_root {
+                                            req_bg.path = None;
+                                        }
                                         let pacman_bg = Arc::clone(&self.pacman_db);
                                         let (tx, rx) = mpsc::channel();
                                         std::thread::spawn(move || {
                                             let res = if requires_root {
-                                                HelperClient::connect(false)
+                                                let exec_res = match HelperClient::connect(false)
                                                     .and_then(|c| c.execute(&req_bg))
-                                                    .map_err(|e| e.to_string())
+                                                {
+                                                    Ok(r) => Ok(r),
+                                                    Err(dbus_err) => {
+                                                        execute_via_pkexec(&req_bg).map_err(|pk_err| {
+                                                            format!("{dbus_err:#} | secours pkexec : {pk_err:#}")
+                                                        })
+                                                    }
+                                                };
+                                                if let Ok(ref ok_res) = exec_res {
+                                                    let log = ActionLog::default_user();
+                                                    let _ = log.append(&ActionLogEntry {
+                                                        timestamp: chrono::Utc::now().to_rfc3339(),
+                                                        action_id: ok_res.action_id.clone(),
+                                                        command: ok_res.exact_command.clone(),
+                                                        dry_run: false,
+                                                        bytes_freed: ok_res.bytes_freed,
+                                                        success: ok_res.success,
+                                                        message: ok_res.message.clone(),
+                                                    });
+                                                }
+                                                exec_res
                                             } else {
                                                 let log = ActionLog::default_user();
                                                 execute_action(&req_bg, &pacman_bg, &log)
-                                                    .map_err(|e| e.to_string())
+                                                    .map_err(|e| format!("{e:#}"))
                                             };
                                             let _ = tx.send(res);
                                         });
@@ -651,7 +875,7 @@ impl CendreApp {
                     }
 
                     ui.add_space(6.0);
-                    subtle_card_frame().show(ui, |ui| {
+                    let helper_card = subtle_card_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             paint_icon(
@@ -694,6 +918,15 @@ impl CendreApp {
                             });
                         });
                     });
+                    if helper_card
+                        .response
+                        .interact(Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Cliquer pour revérifier le statut de cendre-helper")
+                        .clicked()
+                    {
+                        self.probe_helper();
+                    }
                 });
             });
     }
@@ -756,12 +989,24 @@ impl CendreApp {
                                 .inner_margin(Margin::same(7))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.label(
-                                        RichText::new(&entry.command)
-                                            .small()
-                                            .monospace()
-                                            .color(TEXT_SECONDARY),
-                                    );
+                                    ui.horizontal(|ui| {
+                                        let cw = (ui.available_width() - 32.0).max(120.0);
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(cw, 0.0),
+                                            Layout::top_down(Align::Min),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(&entry.command)
+                                                        .small()
+                                                        .monospace()
+                                                        .color(TEXT_SECONDARY),
+                                                );
+                                            },
+                                        );
+                                        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                            copy_button(ui, &entry.command);
+                                        });
+                                    });
                                 });
                             ui.add_space(4.0);
                             ui.label(
@@ -903,6 +1148,40 @@ impl eframe::App for CendreApp {
                                     draw_icon(ui.painter(), r, Icon::Close, DANGER_RED);
                                     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                         self.last_error = None;
+                                    }
+                                    copy_button(ui, &err);
+                                });
+                            });
+                        });
+                    ui.add_space(10.0);
+                }
+
+                if let Some((msg, freed)) = self.last_cleanup_notice.clone() {
+                    Frame::new()
+                        .fill(OK_GREEN.gamma_multiply(0.12))
+                        .stroke(Stroke::new(1.0, OK_GREEN.gamma_multiply(0.45)))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                status_dot(ui, OK_GREEN, 8.0);
+                                ui.colored_label(
+                                    OK_GREEN,
+                                    format!("Nettoyage terminé ({}) : {msg}", format_bytes(freed)),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                    draw_icon(ui.painter(), r, Icon::Close, OK_GREEN);
+                                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                        self.last_cleanup_notice = None;
+                                    }
+                                    if self.scan_handle.is_none()
+                                        && secondary_button(ui, "Rescanner").clicked()
+                                    {
+                                        self.last_cleanup_notice = None;
+                                        self.start_scan();
                                     }
                                 });
                             });

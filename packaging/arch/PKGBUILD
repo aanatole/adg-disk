@@ -1,6 +1,6 @@
 # Maintainer: Jean <hdg-zero@github>
 pkgname=cendre
-pkgver=0.1.3
+pkgver=0.1.4
 pkgrel=1
 pkgdesc="Analyseur de stockage natif pour Arch Linux avec attribution par programme et nettoyage sûr"
 arch=('x86_64')

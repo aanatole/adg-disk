@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use cendre_core::format_bytes;
-use cendre_sources::{CleanupRequest, SourceCategory, SourceFinding};
+use cendre_sources::{CleanupActionId, CleanupRequest, SourceCategory, SourceFinding};
 use egui::{Align, Color32, Layout, Margin, RichText};
 
 use crate::icons::Icon;
@@ -494,12 +494,7 @@ fn draw_source_card(
                     && secondary_button(ui, "Simuler / Nettoyer").clicked()
                 {
                     let first_path: Option<PathBuf> = f.paths.first().cloned();
-                    requested_cleanup = Some(CleanupRequest {
-                        action_id: action_id.clone(),
-                        path: first_path,
-                        keep_count: None,
-                        permanent: false,
-                    });
+                    requested_cleanup = Some(build_cleanup_request(action_id, first_path));
                 }
             });
         });
@@ -529,12 +524,8 @@ fn draw_source_card(
                             if let (Some(action_id), Some(p)) = (&f.action_id, &item.path)
                                 && secondary_button(ui, "Nettoyer").clicked()
                             {
-                                requested_cleanup = Some(CleanupRequest {
-                                    action_id: action_id.clone(),
-                                    path: Some(p.clone()),
-                                    keep_count: None,
-                                    permanent: false,
-                                });
+                                requested_cleanup =
+                                    Some(build_cleanup_request(action_id, Some(p.clone())));
                             }
                             ui.label(
                                 RichText::new(format_bytes(item.allocated_bytes))
@@ -550,6 +541,21 @@ fn draw_source_card(
     });
 
     requested_cleanup
+}
+
+fn build_cleanup_request(action_id: &str, candidate_path: Option<PathBuf>) -> CleanupRequest {
+    let is_root_whitelisted =
+        CleanupActionId::parse(action_id).is_some_and(|id| id.allowed_in_root_helper());
+    CleanupRequest {
+        action_id: action_id.to_string(),
+        path: if is_root_whitelisted {
+            None
+        } else {
+            candidate_path
+        },
+        keep_count: None,
+        permanent: false,
+    }
 }
 
 #[cfg(test)]

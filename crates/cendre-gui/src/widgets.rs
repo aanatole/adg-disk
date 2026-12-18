@@ -9,7 +9,8 @@ use egui::{
 use crate::icons::{Icon, draw_icon, paint_icon};
 use crate::theme::{
     ACCENT_EMBER, ACCENT_EMBER_HOVER, ACCENT_SKY, BG_CANVAS, BG_CARD, BG_ELEVATED, BG_HOVER,
-    BORDER_STRONG, BORDER_SUBTLE, DANGER_RED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    BG_MODAL, BORDER_MODAL, BORDER_STRONG, BORDER_SUBTLE, DANGER_RED, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY,
 };
 
 pub fn card_frame() -> Frame {
@@ -26,6 +27,49 @@ pub fn subtle_card_frame() -> Frame {
         .corner_radius(CornerRadius::same(8))
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
         .inner_margin(Margin::same(10))
+}
+
+pub fn modal_frame(accent_border: Option<Color32>) -> Frame {
+    Frame::new()
+        .fill(BG_MODAL)
+        .corner_radius(CornerRadius::same(14))
+        .stroke(Stroke::new(1.5, accent_border.unwrap_or(BORDER_MODAL)))
+        .inner_margin(Margin::same(20))
+        .shadow(egui::Shadow {
+            offset: [0, 14],
+            blur: 34,
+            spread: 4,
+            color: Color32::from_black_alpha(185),
+        })
+}
+
+pub fn copy_button(ui: &mut Ui, text: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let bg = if response.hovered() {
+        BG_HOVER
+    } else {
+        BG_ELEVATED
+    };
+    let fg = if response.hovered() {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+    draw_icon(ui.painter(), rect.shrink(5.0), Icon::Copy, fg);
+    let clicked = response.clicked();
+    let _ = response.on_hover_text("Copier dans le presse-papiers");
+    if clicked {
+        ui.ctx().copy_text(text.to_owned());
+    }
+    clicked
 }
 
 pub fn kpi_card(ui: &mut Ui, label: &str, value: &str, subtitle: &str, accent: Color32) {
@@ -89,6 +133,7 @@ pub fn help_badge(
     );
 
     response.on_hover_ui(|ui| {
+        ui.style_mut().interaction.selectable_labels = true;
         ui.set_max_width(330.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(title).strong().color(TEXT_PRIMARY));

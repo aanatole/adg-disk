@@ -14,8 +14,8 @@ use crate::theme::{
     TEXT_SECONDARY, WARN_YELLOW,
 };
 use crate::widgets::{
-    ColSpec, card_frame, help_badge, kpi_card, pill_badge, primary_button, secondary_button,
-    status_dot, subtle_card_frame, table_columns_rects, usage_bar,
+    ColSpec, card_frame, copy_button, help_badge, kpi_card, pill_badge, primary_button,
+    secondary_button, status_dot, subtle_card_frame, table_columns_rects, usage_bar,
 };
 
 struct LiveFanotifyPoll {
@@ -618,14 +618,20 @@ fn draw_fanotify_card(ui: &mut egui::Ui, state: &mut LiveViewState, height: f32)
                     .color(TEXT_MUTED),
                 );
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new(
-                        "CENDRE_FANOTIFY=1 dans /etc/cendre/helper.conf && sudo systemctl enable --now cendre-helper",
-                    )
-                    .small()
-                    .monospace()
-                    .color(TEXT_SECONDARY),
-                );
+                let activate_cmd = "sudo systemctl enable --now cendre-helper";
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "CENDRE_FANOTIFY=true dans /etc/cendre/helper.conf puis : {activate_cmd}"
+                        ))
+                        .small()
+                        .monospace()
+                        .color(TEXT_SECONDARY),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        copy_button(ui, activate_cmd);
+                    });
+                });
             });
             return;
         }

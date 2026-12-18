@@ -27,11 +27,12 @@ pub enum Icon {
     Warning,
     ChevronRight,
     Close,
+    Copy,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 18] = [
+    pub const ALL: [Icon; 19] = [
         Icon::Sources,
         Icon::Programs,
         Icon::Tree,
@@ -50,6 +51,7 @@ impl Icon {
         Icon::Warning,
         Icon::ChevronRight,
         Icon::Close,
+        Icon::Copy,
     ];
 }
 
@@ -307,6 +309,13 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([p(0.24, 0.24), p(0.76, 0.76)], stroke);
             painter.line_segment([p(0.76, 0.24), p(0.24, 0.76)], stroke);
         }
+        Icon::Copy => {
+            let back = Rect::from_min_max(p(0.36, 0.16), p(0.84, 0.66));
+            painter.rect_stroke(back, CornerRadius::same(2), stroke, StrokeKind::Middle);
+            let front = Rect::from_min_max(p(0.16, 0.34), p(0.64, 0.84));
+            painter.rect_filled(front, CornerRadius::same(2), color.gamma_multiply(0.15));
+            painter.rect_stroke(front, CornerRadius::same(2), stroke, StrokeKind::Middle);
+        }
     }
 }
 
@@ -316,6 +325,6 @@ mod tests {
 
     #[test]
     fn all_icons_defined() {
-        assert_eq!(Icon::ALL.len(), 18);
+        assert_eq!(Icon::ALL.len(), 19);
     }
 }

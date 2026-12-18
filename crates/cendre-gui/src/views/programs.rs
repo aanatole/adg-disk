@@ -15,8 +15,9 @@ use crate::theme::{
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, WARN_YELLOW, confidence_color,
 };
 use crate::widgets::{
-    ColSpec, card_frame, empty_state_card, filter_chip, kpi_card, pill_badge, primary_button,
-    search_input, segmented_bar, status_dot, subtle_card_frame, table_columns_rects, usage_bar,
+    ColSpec, card_frame, copy_button, empty_state_card, filter_chip, kpi_card, pill_badge,
+    primary_button, search_input, segmented_bar, status_dot, subtle_card_frame,
+    table_columns_rects, usage_bar,
 };
 
 #[derive(Default)]
@@ -537,6 +538,7 @@ fn draw_program_inspector(
                                 )
                                 .on_hover_text(path);
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    copy_button(ui, path);
                                     ui.label(
                                         RichText::new(format_bytes(*size))
                                             .monospace()

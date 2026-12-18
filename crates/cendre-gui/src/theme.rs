@@ -7,12 +7,14 @@ use egui::{Color32, CornerRadius, FontId, Stroke, Style, TextStyle, Visuals};
 pub const BG_CANVAS: Color32 = Color32::from_rgb(13, 15, 20);
 pub const BG_SIDEBAR: Color32 = Color32::from_rgb(18, 21, 28);
 pub const BG_CARD: Color32 = Color32::from_rgb(23, 26, 35);
+pub const BG_MODAL: Color32 = Color32::from_rgb(26, 30, 41);
 pub const BG_ELEVATED: Color32 = Color32::from_rgb(31, 36, 48);
 pub const BG_HOVER: Color32 = Color32::from_rgb(41, 47, 62);
 pub const BG_EXTREME: Color32 = Color32::from_rgb(10, 12, 16);
 
 pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(38, 43, 56);
 pub const BORDER_STRONG: Color32 = Color32::from_rgb(56, 64, 84);
+pub const BORDER_MODAL: Color32 = Color32::from_rgb(76, 86, 114);
 
 pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(237, 240, 247);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 165, 184);
@@ -30,9 +32,17 @@ pub const DANGER_RED: Color32 = Color32::from_rgb(235, 92, 99);
 pub fn apply_cendre_theme(ctx: &egui::Context) {
     let mut visuals = Visuals::dark();
     visuals.panel_fill = BG_CANVAS;
-    visuals.window_fill = BG_CARD;
-    visuals.window_corner_radius = CornerRadius::same(12);
-    visuals.window_stroke = Stroke::new(1.0, BORDER_STRONG);
+    visuals.window_fill = BG_MODAL;
+    visuals.window_corner_radius = CornerRadius::same(14);
+    visuals.window_stroke = Stroke::new(1.2, BORDER_MODAL);
+    let popup_shadow = egui::Shadow {
+        offset: [0, 8],
+        blur: 20,
+        spread: 2,
+        color: Color32::from_black_alpha(150),
+    };
+    visuals.popup_shadow = popup_shadow;
+    visuals.window_shadow = popup_shadow;
     visuals.faint_bg_color = Color32::from_rgb(28, 32, 42);
     visuals.extreme_bg_color = BG_EXTREME;
     visuals.override_text_color = Some(TEXT_PRIMARY);
@@ -90,6 +100,7 @@ pub fn apply_cendre_theme(ctx: &egui::Context) {
         .text_styles
         .insert(TextStyle::Monospace, FontId::monospace(12.5));
 
+    style.interaction.selectable_labels = true;
     style.spacing.item_spacing = egui::vec2(8.0, 7.0);
     style.spacing.button_padding = egui::vec2(11.0, 6.0);
     style.spacing.scroll.bar_width = 7.0;
