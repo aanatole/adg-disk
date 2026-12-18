@@ -1,16 +1,15 @@
 # Maintainer: Jean <hdg-zero@github>
 pkgname=cendre
-pkgver=0.1.4
+pkgver=0.1.5
 pkgrel=1
 pkgdesc="Analyseur de stockage natif pour Arch Linux avec attribution par programme et nettoyage sûr"
 arch=('x86_64')
 url="https://github.com/hdg-zero/Cendre"
 license=('MIT' 'Apache-2.0')
-depends=('polkit' 'dbus' 'systemd')
+depends=('polkit' 'dbus' 'systemd' 'pacman-contrib')
 makedepends=('cargo')
 options=('!debug' '!lto')
 optdepends=(
-    'pacman-contrib: nettoyage du cache pacman via paccache'
     'btrfs-progs: mesure des qgroups exclusifs sur btrfs'
     'snapper: gestion des snapshots btrfs'
     'czkawka-gui: recherche de fichiers en double'

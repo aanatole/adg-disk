@@ -658,12 +658,32 @@ pub fn simulate_action(req: &CleanupRequest, pacman: &PacmanDb) -> Result<DryRun
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
 
+    let mut tool_warning: Option<String> = None;
+
     let (cmd, est, details) = match id {
         CleanupActionId::PaccacheKeep2 => {
             let dry = Command::new("paccache").args(["-d", "-k2"]).output();
-            let details = dry
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_else(|_| "Simulation paccache non disponible sur cet hôte".into());
+            let details = match dry {
+                Ok(o) => {
+                    let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    if !stdout.is_empty() {
+                        stdout
+                    } else if !stderr.is_empty() {
+                        stderr
+                    } else {
+                        "Aucun ancien paquet supplémentaire à purger.".into()
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    tool_warning = Some(
+                        "L'outil 'paccache' n'est pas installé. Installez-le avec : sudo pacman -S pacman-contrib"
+                            .to_string(),
+                    );
+                    "Paquet requis : pacman-contrib (sudo pacman -S pacman-contrib)".into()
+                }
+                Err(e) => format!("Simulation paccache impossible : {e}"),
+            };
             let (alloc, _, _) = measure_dir_fs(Path::new("/var/cache/pacman/pkg"));
             ("paccache -rk2 && paccache -ruk0".into(), alloc / 2, details)
         }
@@ -812,7 +832,8 @@ pub fn simulate_action(req: &CleanupRequest, pacman: &PacmanDb) -> Result<DryRun
         safety: spec.safety,
         reversible: spec.reversible && !req.permanent,
         requires_root: spec.requires_root,
-        active_process_warning: active_warning_for_path(req.path.as_deref()),
+        active_process_warning: tool_warning
+            .or_else(|| active_warning_for_path(req.path.as_deref())),
         details,
     })
 }
@@ -901,12 +922,15 @@ pub fn execute_action(
             }
         }
         CleanupActionId::PaccacheKeep2 => {
+            let pkg_dir = Path::new("/var/cache/pacman/pkg");
+            let before = measure_dir_fs(pkg_dir).0;
             let r1 = run_cmd("paccache", &["-rk2"])?;
             let r2 = run_cmd("paccache", &["-ruk0"])?;
+            let after = measure_dir_fs(pkg_dir).0;
             ExecutionResult {
                 action_id: sim.action_id.clone(),
                 exact_command: sim.exact_command.clone(),
-                bytes_freed: sim.estimated_bytes,
+                bytes_freed: before.saturating_sub(after),
                 success: r1.0 && r2.0,
                 message: format!("{}\n{}", r1.1, r2.1).trim().to_string(),
             }
@@ -1098,11 +1122,33 @@ pub fn execute_action(
     Ok(res)
 }
 
+fn missing_tool_package(program: &str) -> Option<&'static str> {
+    match program {
+        "paccache" => Some("pacman-contrib"),
+        "snapper" => Some("snapper"),
+        "docker" => Some("docker"),
+        "podman" => Some("podman"),
+        "flatpak" => Some("flatpak"),
+        "qemu-img" => Some("qemu-img"),
+        _ => None,
+    }
+}
+
 fn run_cmd(program: &str, args: &[&str]) -> Result<(bool, String)> {
-    let out = Command::new(program)
-        .args(args)
-        .output()
-        .with_context(|| format!("impossible d'exécuter {program}"))?;
+    let out = match Command::new(program).args(args).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(pkg) = missing_tool_package(program) {
+                bail!(
+                    "outil '{program}' introuvable : installez le paquet '{pkg}' (sudo pacman -S {pkg})"
+                );
+            }
+            bail!("outil '{program}' introuvable dans PATH");
+        }
+        Err(e) => {
+            return Err(e).with_context(|| format!("impossible d'exécuter {program}"));
+        }
+    };
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let msg = format!("{stdout}\n{stderr}").trim().to_string();
@@ -1249,5 +1295,12 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn missing_tool_errors_and_package_hints_are_explicit() {
+        assert_eq!(missing_tool_package("paccache"), Some("pacman-contrib"));
+        let err = run_cmd("cendre_nonexistent_tool_xyz", &[]).unwrap_err();
+        assert!(err.to_string().contains("introuvable"));
     }
 }

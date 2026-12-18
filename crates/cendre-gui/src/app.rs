@@ -586,7 +586,20 @@ impl CendreApp {
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             paint_icon(ui, Icon::Warning, 16.0, DANGER_RED);
-                                            ui.colored_label(DANGER_RED, warn);
+                                            let ww = (ui.available_width() - 34.0).max(160.0);
+                                            ui.allocate_ui_with_layout(
+                                                Vec2::new(ww, 0.0),
+                                                Layout::top_down(Align::Min),
+                                                |ui| {
+                                                    ui.colored_label(DANGER_RED, warn);
+                                                },
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    copy_button(ui, warn);
+                                                },
+                                            );
                                         });
                                     });
                             }
@@ -656,13 +669,15 @@ impl CendreApp {
                                         let (tx, rx) = mpsc::channel();
                                         std::thread::spawn(move || {
                                             let res = if requires_root {
-                                                let exec_res = match HelperClient::connect(false)
-                                                    .and_then(|c| c.execute(&req_bg))
-                                                {
-                                                    Ok(r) => Ok(r),
+                                                let exec_res = match HelperClient::connect(false) {
+                                                    Ok(client) => client
+                                                        .execute(&req_bg)
+                                                        .map_err(|e| format!("{e:#}")),
                                                     Err(dbus_err) => {
                                                         execute_via_pkexec(&req_bg).map_err(|pk_err| {
-                                                            format!("{dbus_err:#} | secours pkexec : {pk_err:#}")
+                                                            format!(
+                                                                "{dbus_err:#} | secours pkexec : {pk_err:#}"
+                                                            )
                                                         })
                                                     }
                                                 };
