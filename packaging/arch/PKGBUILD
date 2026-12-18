@@ -8,7 +8,7 @@ url="https://github.com/hdg-zero/Cendre"
 license=('MIT' 'Apache-2.0')
 depends=('polkit' 'dbus' 'systemd')
 makedepends=('cargo')
-options=('!debug')
+options=('!debug' '!lto')
 optdepends=(
     'pacman-contrib: nettoyage du cache pacman via paccache'
     'btrfs-progs: mesure des qgroups exclusifs sur btrfs'
