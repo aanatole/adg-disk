@@ -228,3 +228,12 @@ sudo systemctl restart cendre-helper.service
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : spécifications internes détaillées, risques et parades.
 
 </details>
+
+---
+
+## 📄 Licence
+
+Ce projet est distribué sous double licence, au choix :
+
+- Licence **MIT** ([LICENSE-MIT](LICENSE-MIT))
+- Licence **Apache 2.0** ([LICENSE-APACHE](LICENSE-APACHE))
