@@ -1,9 +1,9 @@
 //! Treemap squarified interactif peint via `egui::Painter`.
 
 use cendre_core::{FileKind, NodeId, ScanTree, format_bytes};
-use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use egui::{Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-use crate::theme::{BG_DARK, palette_color};
+use crate::theme::{BG_CANVAS, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, palette_color};
 
 /// Bornes géométriques génériques pour le calcul squarified (testable sans contexte GUI).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -189,11 +189,17 @@ pub fn draw_treemap(
     owner_names: &[String],
 ) -> TreemapAction {
     let available = ui.available_size();
-    let size = Vec2::new(available.x.max(120.0), available.y.max(180.0));
+    let size = Vec2::new(available.x.max(120.0), available.y.max(200.0));
     let (response, painter) = ui.allocate_painter(size, Sense::click());
     let rect = response.rect;
 
-    painter.rect_filled(rect, 6.0, BG_DARK);
+    painter.rect_filled(rect, CornerRadius::same(8), BG_CANVAS);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
 
     let children = tree.sorted_children(current_dir);
     let items: Vec<(u32, u64)> = children
@@ -211,16 +217,16 @@ pub fn draw_treemap(
             egui::Align2::CENTER_CENTER,
             "Répertoire vide",
             egui::FontId::proportional(14.0),
-            Color32::GRAY,
+            TEXT_MUTED,
         );
         return TreemapAction::None;
     }
 
     let bounds = RectBounds {
-        x: rect.min.x + 2.0,
-        y: rect.min.y + 2.0,
-        w: (rect.width() - 4.0).max(0.0),
-        h: (rect.height() - 4.0).max(0.0),
+        x: rect.min.x + 4.0,
+        y: rect.min.y + 4.0,
+        w: (rect.width() - 8.0).max(0.0),
+        h: (rect.height() - 8.0).max(0.0),
     };
     let rects = compute_squarified_layout(&items, bounds);
     let parent_alloc = tree
@@ -233,12 +239,12 @@ pub fn draw_treemap(
     let mut hovered_node: Option<NodeId> = None;
 
     for tr in &rects {
-        if tr.bounds.w < 2.0 || tr.bounds.h < 2.0 {
+        if tr.bounds.w < 3.0 || tr.bounds.h < 3.0 {
             continue;
         }
         let r = Rect::from_min_size(
-            Pos2::new(tr.bounds.x + 1.0, tr.bounds.y + 1.0),
-            Vec2::new((tr.bounds.w - 2.0).max(1.0), (tr.bounds.h - 2.0).max(1.0)),
+            Pos2::new(tr.bounds.x + 1.5, tr.bounds.y + 1.5),
+            Vec2::new((tr.bounds.w - 3.0).max(1.0), (tr.bounds.h - 3.0).max(1.0)),
         );
         let nid = NodeId(tr.node_id);
         let Some(node) = tree.get(nid) else {
@@ -252,36 +258,45 @@ pub fn draw_treemap(
         };
         let mut fill = palette_color(color_seed);
         if node.kind != FileKind::Directory {
-            fill = fill.gamma_multiply(0.72);
+            fill = fill.gamma_multiply(0.68);
         }
 
         let is_hovered = pointer_pos.is_some_and(|p| r.contains(p));
         if is_hovered {
             hovered_node = Some(nid);
-            fill = fill.gamma_multiply(1.25);
+            fill = fill.gamma_multiply(1.22);
         }
 
-        painter.rect_filled(r, 3.0, fill);
+        let radius = CornerRadius::same(5);
+        painter.rect_filled(r, radius, fill);
         painter.rect_stroke(
             r,
-            3.0,
-            Stroke::new(if is_hovered { 1.5 } else { 0.8 }, BG_DARK),
+            radius,
+            Stroke::new(
+                if is_hovered { 1.5 } else { 0.8 },
+                if is_hovered {
+                    TEXT_PRIMARY
+                } else {
+                    BG_CANVAS.gamma_multiply(0.9)
+                },
+            ),
             StrokeKind::Inside,
         );
 
-        if r.width() > 52.0 && r.height() > 26.0 {
+        if r.width() > 54.0 && r.height() > 26.0 {
             let name = tree.node_name(nid);
-            let label = if r.height() > 42.0 {
+            let label = if r.height() > 44.0 {
                 format!("{name}\n{}", format_bytes(node.allocated_bytes))
             } else {
                 name
             };
-            painter.text(
-                r.min + Vec2::new(5.0, 4.0),
+            let clipped = painter.with_clip_rect(r.shrink(5.0));
+            clipped.text(
+                r.min + Vec2::new(6.0, 5.0),
                 egui::Align2::LEFT_TOP,
                 label,
                 egui::FontId::proportional(11.5),
-                Color32::from_rgb(248, 248, 250),
+                Color32::from_rgb(248, 250, 252),
             );
         }
     }
@@ -298,7 +313,12 @@ pub fn draw_treemap(
                 .unwrap_or("Orphelin")
         };
         let pct = node.allocated_bytes as f64 / parent_alloc * 100.0;
-        response.clone().on_hover_text(format!(
+        let resp = if node.kind == FileKind::Directory {
+            response.clone().on_hover_cursor(CursorIcon::PointingHand)
+        } else {
+            response.clone()
+        };
+        resp.on_hover_text(format!(
             "{}\nAlloué : {} ({:.1}%)\nApparent : {}\nPropriétaire : {}",
             tree.node_name(nid),
             format_bytes(node.allocated_bytes),

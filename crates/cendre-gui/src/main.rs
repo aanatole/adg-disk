@@ -1,8 +1,10 @@
 //! Point d'entrée de l'interface graphique `cendre-gui`.
 
 mod app;
+mod icons;
 mod theme;
 mod views;
+mod widgets;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -29,8 +31,8 @@ fn main() -> eframe::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Cendre — Analyseur de stockage Arch Linux")
-            .with_inner_size([1360.0, 840.0])
-            .with_min_inner_size([960.0, 600.0]),
+            .with_inner_size([1400.0, 860.0])
+            .with_min_inner_size([1020.0, 640.0]),
         ..Default::default()
     };
 

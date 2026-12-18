@@ -13,20 +13,25 @@ use cendre_index::{
 };
 use cendre_sources::{
     ActionLog, ActionLogEntry, AttributionReport, CleanupRequest, DetectorContext, DryRunResult,
-    ExecutionResult, PacmanDb, SourceFinding, SystemCommandRunner, XdgResolver, attribute_tree,
-    execute_action, run_all_detectors, simulate_action,
+    ExecutionResult, PacmanDb, SafetyLevel, SourceFinding, SystemCommandRunner, XdgResolver,
+    attribute_tree, execute_action, run_all_detectors, simulate_action,
 };
-use egui::RichText;
+use egui::{Align, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 
+use crate::icons::{Icon, draw_flame_logo, draw_icon, paint_icon};
 use crate::theme::{
-    ACCENT_EMBER, BG_DARK, BG_PANEL, DANGER_RED, OK_GREEN, TEXT_MUTED, WARN_YELLOW,
-    apply_cendre_theme,
+    ACCENT_EMBER, BG_CANVAS, BG_SIDEBAR, BORDER_SUBTLE, DANGER_RED, OK_GREEN, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY, WARN_YELLOW, apply_cendre_theme,
 };
 use crate::views::growth::{GrowthViewState, draw_growth_view};
 use crate::views::live::{LiveViewState, draw_live_view};
 use crate::views::programs::{ProgramsViewState, draw_programs_view};
 use crate::views::sources::{SourcesViewState, draw_sources_view};
 use crate::views::tree::{TreeViewState, draw_tree_view};
+use crate::widgets::{
+    card_frame, danger_button, danger_icon_button, pill_badge, primary_button, primary_icon_button,
+    secondary_button, sidebar_nav_item, status_dot, subtle_card_frame,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
@@ -285,15 +290,20 @@ impl CendreApp {
                     egui::Window::new(format!("Simulation — {title}"))
                         .collapsible(false)
                         .resizable(false)
+                        .frame(card_frame().inner_margin(Margin::same(18)))
                         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                         .show(ctx, |ui| {
+                            ui.set_min_width(340.0);
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label("Simulation de l'action en cours...");
                             });
-                            if ui.button("Annuler").clicked() {
-                                keep = false;
-                            }
+                            ui.add_space(10.0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if secondary_button(ui, "Annuler").clicked() {
+                                    keep = false;
+                                }
+                            });
                         });
                     if keep {
                         next_state = Some(CleanupModalState::Simulating { title, rx });
@@ -333,36 +343,85 @@ impl CendreApp {
                     egui::Window::new(format!("Confirmation — {}", dry_run.title))
                         .collapsible(false)
                         .resizable(false)
+                        .frame(card_frame().inner_margin(Margin::same(18)))
                         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                         .show(ctx, |ui| {
-                            ui.set_min_width(480.0);
-                            ui.label(format!(
-                                "Niveau : {} | Gain estimé : {} | Réversible : {}",
-                                dry_run.safety.label_fr(),
-                                format_bytes(dry_run.estimated_bytes),
-                                if dry_run.reversible && !permanent_override {
-                                    "Oui (corbeille)"
+                            ui.set_min_width(520.0);
+                            ui.horizontal_wrapped(|ui| {
+                                let safety_col = match dry_run.safety {
+                                    SafetyLevel::Safe => OK_GREEN,
+                                    SafetyLevel::Confirm => WARN_YELLOW,
+                                    SafetyLevel::Info => TEXT_SECONDARY,
+                                };
+                                pill_badge(ui, dry_run.safety.label_fr(), safety_col);
+                                pill_badge(
+                                    ui,
+                                    &format!(
+                                        "Gain estimé : {}",
+                                        format_bytes(dry_run.estimated_bytes)
+                                    ),
+                                    ACCENT_EMBER,
+                                );
+                                let rev_label = if dry_run.reversible && !permanent_override {
+                                    "Réversible (corbeille)"
                                 } else {
-                                    "Non"
-                                }
-                            ));
-                            ui.add_space(6.0);
-                            ui.label(RichText::new("Commande exacte :").strong());
-                            ui.code(&dry_run.exact_command);
+                                    "Irréversible"
+                                };
+                                pill_badge(
+                                    ui,
+                                    rev_label,
+                                    if dry_run.reversible && !permanent_override {
+                                        OK_GREEN
+                                    } else {
+                                        WARN_YELLOW
+                                    },
+                                );
+                            });
+
+                            ui.add_space(10.0);
+                            ui.label(
+                                RichText::new("Commande exacte")
+                                    .small()
+                                    .strong()
+                                    .color(TEXT_SECONDARY),
+                            );
+                            subtle_card_frame().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(
+                                    RichText::new(&dry_run.exact_command)
+                                        .monospace()
+                                        .color(TEXT_PRIMARY),
+                                );
+                            });
 
                             if !dry_run.details.trim().is_empty() {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(&dry_run.details).small().color(TEXT_MUTED));
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(&dry_run.details)
+                                        .small()
+                                        .color(TEXT_SECONDARY),
+                                );
                             }
 
                             if let Some(warn) = &dry_run.active_process_warning {
-                                ui.add_space(6.0);
-                                ui.colored_label(DANGER_RED, warn);
+                                ui.add_space(8.0);
+                                Frame::new()
+                                    .fill(DANGER_RED.gamma_multiply(0.14))
+                                    .stroke(Stroke::new(1.0, DANGER_RED.gamma_multiply(0.5)))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            paint_icon(ui, Icon::Warning, 16.0, DANGER_RED);
+                                            ui.colored_label(DANGER_RED, warn);
+                                        });
+                                    });
                             }
 
                             if request.action_id == "move_to_trash"
                                 || request.action_id == "user_cache_trash"
                             {
+                                ui.add_space(8.0);
                                 ui.checkbox(
                                     &mut permanent_override,
                                     "Suppression définitive (contourne la corbeille XDG)",
@@ -371,45 +430,48 @@ impl CendreApp {
                             }
 
                             if let Some(msg) = &status_message {
-                                ui.add_space(6.0);
+                                ui.add_space(8.0);
                                 ui.label(RichText::new(msg).color(WARN_YELLOW));
                             }
 
-                            ui.add_space(10.0);
+                            ui.add_space(12.0);
                             let is_running = executing.is_some();
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(!is_running, egui::Button::new("Annuler"))
-                                    .clicked()
-                                {
-                                    keep_open = false;
-                                }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let can_run =
                                     !is_running && dry_run.active_process_warning.is_none();
-                                if ui
-                                    .add_enabled(can_run, egui::Button::new("Exécuter"))
-                                    .clicked()
-                                {
-                                    let req_bg = request.clone();
-                                    let requires_root = dry_run.requires_root;
-                                    let pacman_bg = Arc::clone(&self.pacman_db);
-                                    let (tx, rx) = mpsc::channel();
-                                    std::thread::spawn(move || {
-                                        let res = if requires_root {
-                                            HelperClient::connect(false)
-                                                .and_then(|c| c.execute(&req_bg))
-                                                .map_err(|e| e.to_string())
-                                        } else {
-                                            let log = ActionLog::default_user();
-                                            execute_action(&req_bg, &pacman_bg, &log)
-                                                .map_err(|e| e.to_string())
-                                        };
-                                        let _ = tx.send(res);
-                                    });
-                                    executing = Some(rx);
-                                    status_message = Some("Exécution en cours...".into());
-                                    ctx.request_repaint_after(Duration::from_millis(80));
-                                }
+                                ui.add_enabled_ui(can_run, |ui| {
+                                    let run_resp = if permanent_override {
+                                        danger_button(ui, "Supprimer définitivement")
+                                    } else {
+                                        primary_button(ui, "Exécuter")
+                                    };
+                                    if run_resp.clicked() {
+                                        let req_bg = request.clone();
+                                        let requires_root = dry_run.requires_root;
+                                        let pacman_bg = Arc::clone(&self.pacman_db);
+                                        let (tx, rx) = mpsc::channel();
+                                        std::thread::spawn(move || {
+                                            let res = if requires_root {
+                                                HelperClient::connect(false)
+                                                    .and_then(|c| c.execute(&req_bg))
+                                                    .map_err(|e| e.to_string())
+                                            } else {
+                                                let log = ActionLog::default_user();
+                                                execute_action(&req_bg, &pacman_bg, &log)
+                                                    .map_err(|e| e.to_string())
+                                            };
+                                            let _ = tx.send(res);
+                                        });
+                                        executing = Some(rx);
+                                        status_message = Some("Exécution en cours...".into());
+                                        ctx.request_repaint_after(Duration::from_millis(80));
+                                    }
+                                });
+                                ui.add_enabled_ui(!is_running, |ui| {
+                                    if secondary_button(ui, "Annuler").clicked() {
+                                        keep_open = false;
+                                    }
+                                });
                                 if is_running {
                                     ui.spinner();
                                 }
@@ -466,6 +528,341 @@ impl CendreApp {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
     }
+
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("cendre_sidebar")
+            .default_size(226.0)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(BG_SIDEBAR)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .inner_margin(Margin::symmetric(12, 14)),
+            )
+            .show(ui, |ui| {
+                // En-tête marque
+                ui.horizontal(|ui| {
+                    let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                    draw_flame_logo(ui.painter(), logo_rect);
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.label(
+                            RichText::new("Cendre")
+                                .size(18.0)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                });
+
+                ui.add_space(18.0);
+                ui.label(RichText::new("ANALYSE").small().strong().color(TEXT_MUTED));
+                ui.add_space(4.0);
+
+                let sources_badge =
+                    (!self.findings.is_empty()).then(|| self.findings.len().to_string());
+                let programs_badge = self
+                    .attribution
+                    .as_ref()
+                    .map(|a| a.programs.len().to_string());
+                let growth_badge = (self.growth_state.scans.len() >= 2)
+                    .then(|| self.growth_state.scans.len().to_string());
+                let live_badge = self.live_state.fanotify_enabled.then(|| "ON".to_string());
+
+                if sidebar_nav_item(
+                    ui,
+                    Icon::Sources,
+                    "Sources",
+                    self.active_tab == ActiveTab::Sources,
+                    sources_badge.as_deref(),
+                )
+                .clicked()
+                {
+                    self.active_tab = ActiveTab::Sources;
+                }
+                if sidebar_nav_item(
+                    ui,
+                    Icon::Programs,
+                    "Programmes",
+                    self.active_tab == ActiveTab::Programs,
+                    programs_badge.as_deref(),
+                )
+                .clicked()
+                {
+                    self.active_tab = ActiveTab::Programs;
+                }
+                if sidebar_nav_item(
+                    ui,
+                    Icon::Tree,
+                    "Arborescence",
+                    self.active_tab == ActiveTab::Tree,
+                    None,
+                )
+                .clicked()
+                {
+                    self.active_tab = ActiveTab::Tree;
+                }
+                if sidebar_nav_item(
+                    ui,
+                    Icon::Growth,
+                    "Croissance",
+                    self.active_tab == ActiveTab::Growth,
+                    growth_badge.as_deref(),
+                )
+                .clicked()
+                {
+                    self.active_tab = ActiveTab::Growth;
+                }
+                if sidebar_nav_item(
+                    ui,
+                    Icon::Live,
+                    "En direct",
+                    self.active_tab == ActiveTab::Live,
+                    live_badge.as_deref(),
+                )
+                .clicked()
+                {
+                    self.active_tab = ActiveTab::Live;
+                }
+
+                // Pied de barre latérale
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    ui.label(
+                        RichText::new("Doublons : czkawka-gui")
+                            .small()
+                            .color(TEXT_MUTED),
+                    );
+                    ui.add_space(6.0);
+
+                    let log_label = format!("Journal ({})", self.recent_logs.len());
+                    if sidebar_nav_item(ui, Icon::Log, &log_label, self.show_action_log, None)
+                        .clicked()
+                    {
+                        self.show_action_log = !self.show_action_log;
+                        if self.show_action_log {
+                            self.recent_logs = ActionLog::default_user().read_recent(30);
+                        }
+                    }
+
+                    ui.add_space(6.0);
+                    subtle_card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            paint_icon(
+                                ui,
+                                Icon::Shield,
+                                15.0,
+                                if self.helper_available {
+                                    OK_GREEN
+                                } else {
+                                    TEXT_MUTED
+                                },
+                            );
+                            ui.label(RichText::new("Helper D-Bus").small().color(TEXT_SECONDARY));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(if self.helper_available {
+                                        "Actif"
+                                    } else {
+                                        "Inactif"
+                                    })
+                                    .small()
+                                    .strong()
+                                    .color(
+                                        if self.helper_available {
+                                            OK_GREEN
+                                        } else {
+                                            TEXT_MUTED
+                                        },
+                                    ),
+                                );
+                                status_dot(
+                                    ui,
+                                    if self.helper_available {
+                                        OK_GREEN
+                                    } else {
+                                        TEXT_MUTED
+                                    },
+                                    7.0,
+                                );
+                            });
+                        });
+                    });
+                });
+            });
+    }
+
+    fn draw_action_log_drawer(&mut self, ui: &mut egui::Ui) {
+        if !self.show_action_log {
+            return;
+        }
+        egui::Panel::right("action_log_panel")
+            .default_size(360.0)
+            .frame(
+                Frame::new()
+                    .fill(BG_SIDEBAR)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .inner_margin(Margin::same(14)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    paint_icon(ui, Icon::Log, 17.0, ACCENT_EMBER);
+                    ui.label(
+                        RichText::new("Journal des actions")
+                            .size(16.0)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        draw_icon(ui.painter(), r.shrink(3.0), Icon::Close, TEXT_SECONDARY);
+                        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            self.show_action_log = false;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if self.recent_logs.is_empty() {
+                        ui.label(RichText::new("Aucune action enregistrée.").color(TEXT_MUTED));
+                    }
+                    for entry in &self.recent_logs {
+                        card_frame().inner_margin(Margin::same(10)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&entry.action_id).strong().color(TEXT_PRIMARY),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    pill_badge(
+                                        ui,
+                                        if entry.success { "OK" } else { "Erreur" },
+                                        if entry.success { OK_GREEN } else { DANGER_RED },
+                                    );
+                                });
+                            });
+                            ui.label(RichText::new(&entry.timestamp).small().color(TEXT_MUTED));
+                            ui.add_space(4.0);
+                            subtle_card_frame()
+                                .inner_margin(Margin::same(7))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(
+                                        RichText::new(&entry.command)
+                                            .small()
+                                            .monospace()
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                });
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} — {}",
+                                    format_bytes(entry.bytes_freed),
+                                    entry.message
+                                ))
+                                .small()
+                                .color(if entry.success {
+                                    OK_GREEN
+                                } else {
+                                    DANGER_RED
+                                }),
+                            );
+                        });
+                        ui.add_space(6.0);
+                    }
+                });
+            });
+    }
+
+    fn draw_top_header(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("cendre_header")
+            .frame(
+                Frame::new()
+                    .fill(BG_CANVAS)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .inner_margin(Margin::symmetric(18, 12)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Cible").small().strong().color(TEXT_MUTED));
+                    let path_resp = subtle_card_frame()
+                        .inner_margin(Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.root_input)
+                                    .frame(Frame::NONE)
+                                    .desired_width(270.0),
+                            )
+                        })
+                        .inner;
+                    if path_resp.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        && self.scan_handle.is_none()
+                    {
+                        self.start_scan();
+                    }
+
+                    if secondary_button(ui, "/").clicked() {
+                        self.root_input = "/".to_string();
+                        if self.scan_handle.is_none() {
+                            self.start_scan();
+                        }
+                    }
+                    if secondary_button(ui, "~").clicked()
+                        && let Some(home) = std::env::var_os("HOME")
+                    {
+                        self.root_input = home.to_string_lossy().into_owned();
+                        if self.scan_handle.is_none() {
+                            self.start_scan();
+                        }
+                    }
+
+                    if let Some(handle) = &self.scan_handle {
+                        if danger_icon_button(ui, Icon::Stop, "Annuler").clicked() {
+                            handle.progress.cancel();
+                        }
+                        ui.spinner();
+                        let files = handle.progress.files_scanned.load(Ordering::Relaxed);
+                        let bytes = handle.progress.allocated_bytes.load(Ordering::Relaxed);
+                        pill_badge(
+                            ui,
+                            &format!("{files} fichiers | {}", format_bytes(bytes)),
+                            ACCENT_EMBER,
+                        );
+                    } else if primary_icon_button(ui, Icon::Scan, "Scanner").clicked() {
+                        self.start_scan();
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if let Some(tree) = &self.tree {
+                            let root_alloc = tree
+                                .get(NodeId::ROOT)
+                                .map(|n| n.allocated_bytes)
+                                .unwrap_or(0);
+                            pill_badge(
+                                ui,
+                                &format!(
+                                    "{} | {} ms",
+                                    format_bytes(root_alloc),
+                                    tree.scan_duration_ms
+                                ),
+                                TEXT_SECONDARY,
+                            );
+                        }
+                    });
+                });
+            });
+    }
 }
 
 impl eframe::App for CendreApp {
@@ -477,132 +874,40 @@ impl eframe::App for CendreApp {
         }
         self.draw_cleanup_modal(&ctx);
 
-        egui::Panel::top("cendre_topbar").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("🔥 CENDRE")
-                        .strong()
-                        .size(18.0)
-                        .color(ACCENT_EMBER),
-                );
-                ui.separator();
-                ui.label("Racine :");
-                ui.add(egui::TextEdit::singleline(&mut self.root_input).desired_width(240.0));
-                if ui.button("/").clicked() {
-                    self.root_input = "/".to_string();
-                }
-                if ui.button("~").clicked()
-                    && let Some(home) = std::env::var_os("HOME")
-                {
-                    self.root_input = home.to_string_lossy().into_owned();
-                }
-
-                if let Some(handle) = &self.scan_handle {
-                    if ui.button("Annuler").clicked() {
-                        handle.progress.cancel();
-                    }
-                    let files = handle.progress.files_scanned.load(Ordering::Relaxed);
-                    let bytes = handle.progress.allocated_bytes.load(Ordering::Relaxed);
-                    ui.spinner();
-                    ui.label(format!("{files} fichiers • {}", format_bytes(bytes)));
-                } else if ui.button("Scanner").clicked() {
-                    self.start_scan();
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Journal").clicked() {
-                        self.show_action_log = !self.show_action_log;
-                        if self.show_action_log {
-                            self.recent_logs = ActionLog::default_user().read_recent(30);
-                        }
-                    }
-                    ui.colored_label(
-                        if self.helper_available {
-                            OK_GREEN
-                        } else {
-                            TEXT_MUTED
-                        },
-                        if self.helper_available {
-                            "Helper D-Bus : actif"
-                        } else {
-                            "Helper D-Bus : inactif"
-                        },
-                    );
-                    ui.label(
-                        RichText::new("Doublons : czkawka-gui")
-                            .small()
-                            .color(TEXT_MUTED),
-                    );
-                    if let Some(tree) = &self.tree {
-                        let root_alloc = tree
-                            .get(NodeId::ROOT)
-                            .map(|n| n.allocated_bytes)
-                            .unwrap_or(0);
-                        ui.label(
-                            RichText::new(format!(
-                                "{} en {} ms",
-                                format_bytes(root_alloc),
-                                tree.scan_duration_ms
-                            ))
-                            .small()
-                            .color(TEXT_MUTED),
-                        );
-                    }
-                });
-            });
-
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                for (tab, label) in [
-                    (ActiveTab::Sources, "Sources"),
-                    (ActiveTab::Programs, "Programmes"),
-                    (ActiveTab::Tree, "Arborescence"),
-                    (ActiveTab::Growth, "Croissance"),
-                    (ActiveTab::Live, "En direct"),
-                ] {
-                    if ui.selectable_label(self.active_tab == tab, label).clicked() {
-                        self.active_tab = tab;
-                    }
-                }
-            });
-            ui.add_space(4.0);
-        });
-
-        if self.show_action_log {
-            egui::Panel::right("action_log_panel")
-                .default_size(340.0)
-                .show(ui, |ui| {
-                    ui.heading("Journal des actions");
-                    ui.separator();
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        if self.recent_logs.is_empty() {
-                            ui.label(RichText::new("Aucune action enregistrée.").color(TEXT_MUTED));
-                        }
-                        for entry in &self.recent_logs {
-                            egui::Frame::group(ui.style()).fill(BG_DARK).show(ui, |ui| {
-                                ui.label(RichText::new(&entry.action_id).strong());
-                                ui.label(RichText::new(&entry.timestamp).small().color(TEXT_MUTED));
-                                ui.code(&entry.command);
-                                ui.colored_label(
-                                    if entry.success { OK_GREEN } else { DANGER_RED },
-                                    format!(
-                                        "{} — {}",
-                                        format_bytes(entry.bytes_freed),
-                                        entry.message
-                                    ),
-                                );
-                            });
-                        }
-                    });
-                });
-        }
+        // Ordre important : gauche et droite avant haut pour une barre latérale pleine hauteur
+        self.draw_sidebar(ui);
+        self.draw_action_log_drawer(ui);
+        self.draw_top_header(ui);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).fill(BG_PANEL))
+            .frame(
+                Frame::central_panel(ui.style())
+                    .fill(BG_CANVAS)
+                    .inner_margin(Margin::same(18)),
+            )
             .show(ui, |ui| {
-                if let Some(err) = &self.last_error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, format!("Erreur : {err}"));
+                if let Some(err) = self.last_error.clone() {
+                    Frame::new()
+                        .fill(DANGER_RED.gamma_multiply(0.14))
+                        .stroke(Stroke::new(1.0, DANGER_RED.gamma_multiply(0.5)))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                paint_icon(ui, Icon::Warning, 16.0, DANGER_RED);
+                                ui.colored_label(DANGER_RED, format!("Erreur : {err}"));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                    draw_icon(ui.painter(), r, Icon::Close, DANGER_RED);
+                                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                        self.last_error = None;
+                                    }
+                                });
+                            });
+                        });
+                    ui.add_space(10.0);
                 }
 
                 match self.active_tab {

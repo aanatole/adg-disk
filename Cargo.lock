@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cendre-core",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-gui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cendre-core",
  "cendre-helper",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-helper"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cendre-core",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-index"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cendre-core",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-sources"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cendre-core",
