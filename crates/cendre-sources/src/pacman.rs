@@ -18,6 +18,8 @@ pub struct PackageInfo {
     /// `0` = installé explicitement, `1` = installé comme dépendance.
     pub reason: u8,
     pub depends: Vec<String>,
+    /// Dépendances optionnelles brutes, au format `nom: description`.
+    pub optdepends: Vec<String>,
     pub provides: Vec<String>,
     pub files: Vec<String>,
 }
@@ -91,13 +93,20 @@ impl PacmanDb {
             .and_then(|&idx| self.packages.get(idx))
     }
 
+    /// Indique si un paquet possède au moins un fichier sous le répertoire `dir`.
+    pub fn owns_files_under(&self, dir: &Path) -> bool {
+        let raw = dir.to_string_lossy();
+        let prefix = format!("{}/", raw.trim_matches('/'));
+        self.path_to_pkg.keys().any(|p| p.starts_with(&prefix))
+    }
+
     /// Retourne les paquets installés comme dépendances (`reason == 1`) qui ne sont plus
-    /// requis par aucun paquet installé (équivalent `pacman -Qtdq`).
+    /// requis, même optionnellement, par un paquet installé (équivalent `pacman -Qdtq`).
     pub fn find_orphans(&self) -> Vec<&PackageInfo> {
         let mut required: HashSet<&str> = HashSet::new();
         for pkg in &self.packages {
-            for dep in &pkg.depends {
-                required.insert(strip_dep_constraint(dep));
+            for dep in pkg.depends.iter().chain(&pkg.optdepends) {
+                required.insert(dependency_name(dep));
             }
         }
 
@@ -113,7 +122,7 @@ impl PacmanDb {
                 }
                 !pkg.provides
                     .iter()
-                    .any(|p| required.contains(strip_dep_constraint(p)))
+                    .any(|p| required.contains(dependency_name(p)))
             })
             .collect();
 
@@ -126,8 +135,9 @@ impl PacmanDb {
     }
 }
 
-fn strip_dep_constraint(dep: &str) -> &str {
-    dep.split(['>', '<', '=']).next().unwrap_or(dep).trim()
+/// Extrait le nom d'une dépendance `nom>=version` ou `nom: description`.
+fn dependency_name(dep: &str) -> &str {
+    dep.split(['>', '<', '=', ':']).next().unwrap_or(dep).trim()
 }
 
 fn parse_desc(content: &str) -> Option<PackageInfo> {
@@ -136,6 +146,7 @@ fn parse_desc(content: &str) -> Option<PackageInfo> {
     let mut installed_size = 0u64;
     let mut reason = 0u8;
     let mut depends = Vec::new();
+    let mut optdepends = Vec::new();
     let mut provides = Vec::new();
 
     let mut section = "";
@@ -155,6 +166,7 @@ fn parse_desc(content: &str) -> Option<PackageInfo> {
             "%SIZE%" => installed_size = line.parse().unwrap_or(0),
             "%REASON%" => reason = line.parse().unwrap_or(0),
             "%DEPENDS%" => depends.push(line.to_string()),
+            "%OPTDEPENDS%" => optdepends.push(line.to_string()),
             "%PROVIDES%" => provides.push(line.to_string()),
             _ => {}
         }
@@ -170,6 +182,7 @@ fn parse_desc(content: &str) -> Option<PackageInfo> {
         installed_size,
         reason,
         depends,
+        optdepends,
         provides,
         files: Vec::new(),
     })
@@ -246,5 +259,44 @@ mod tests {
         let orphans = db.find_orphans();
         assert_eq!(orphans.len(), 1);
         assert_eq!(orphans[0].name, "unused-lib");
+    }
+
+    #[test]
+    fn optional_dependencies_are_not_orphans() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_pkg(
+            tmp.path(),
+            "player-1.0-1",
+            "%NAME%\nplayer\n\n%VERSION%\n1.0-1\n\n%OPTDEPENDS%\ncodec: lecture vidéo\nplugin>=2: extensions\n",
+            "%FILES%\n",
+        );
+        for name in ["codec", "plugin", "unused"] {
+            write_pkg(
+                tmp.path(),
+                &format!("{name}-2.0-1"),
+                &format!("%NAME%\n{name}\n\n%VERSION%\n2.0-1\n\n%REASON%\n1\n"),
+                "%FILES%\n",
+            );
+        }
+
+        let db = PacmanDb::load_from(tmp.path());
+        let names: Vec<&str> = db.find_orphans().iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["unused"]);
+    }
+
+    #[test]
+    fn detects_packaged_files_under_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_pkg(
+            tmp.path(),
+            "site-1.0-1",
+            "%NAME%\nsite\n\n%VERSION%\n1.0-1\n",
+            "%FILES%\nsrv/\nsrv/http/\nsrv/http/index.html\n",
+        );
+
+        let db = PacmanDb::load_from(tmp.path());
+        assert!(db.owns_files_under(Path::new("/srv")));
+        assert!(db.owns_files_under(Path::new("/srv/http")));
+        assert!(!db.owns_files_under(Path::new("/srv/ht")));
     }
 }

@@ -75,7 +75,7 @@ impl SourceDetector for AurBuildsDetector {
     }
 }
 
-/// 5. Paquets orphelins (`pacman -Qtdq` résolu directement depuis la base locale).
+/// 5. Paquets orphelins (`pacman -Qdtq` résolu directement depuis la base locale).
 pub struct PacmanOrphansDetector;
 
 impl SourceDetector for PacmanOrphansDetector {
@@ -110,7 +110,7 @@ impl SourceDetector for PacmanOrphansDetector {
             apparent_bytes: total_size,
             paths: Vec::new(),
             items,
-            recommended_action: Some("pacman -Rns $(pacman -Qtdq)".to_string()),
+            recommended_action: Some("pacman -Rns $(pacman -Qdtq)".to_string()),
             action_id: Some("pacman_orphans_remove".to_string()),
             confidence: Confidence::Certain,
             requires_root: true,
