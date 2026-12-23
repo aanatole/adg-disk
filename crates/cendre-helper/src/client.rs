@@ -1,6 +1,7 @@
 //! Client D-Bus réutilisable par `cendre-cli` et `cendre-gui`.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -23,7 +24,11 @@ pub trait Helper {
     fn get_root_source_stats(&self) -> zbus::Result<String>;
     fn get_recent_fanotify_events(&self, since_seq: u64) -> zbus::Result<String>;
     fn fanotify_status(&self) -> zbus::Result<(bool, u64)>;
+    fn get_observed_creators(&self) -> zbus::Result<String>;
 }
+
+/// Seul binaire que `pkexec` peut lancer : installé par le paquet et modifiable par root uniquement.
+const HELPER_BIN: &str = "/usr/lib/cendre/cendre-helper";
 
 /// Client synchrone vers le service D-Bus `org.cendre.Helper`.
 pub struct HelperClient {
@@ -91,6 +96,22 @@ impl HelperClient {
     pub fn fanotify_status(&self) -> Result<(bool, u64)> {
         Ok(self.rt.block_on(self.proxy.fanotify_status())?)
     }
+
+    /// Créateurs observés par fanotify que l'utilisateur appelant peut consulter.
+    pub fn observed_creators(&self) -> Result<HashMap<String, String>> {
+        let json = self.rt.block_on(self.proxy.get_observed_creators())?;
+        Ok(serde_json::from_str(&json)?)
+    }
+}
+
+/// Charge les créateurs observés (Couche 5) via le helper ; vide si le helper est absent.
+pub fn load_observed_creators() -> HashMap<String, String> {
+    HelperClient::connect(false)
+        .and_then(|client| client.observed_creators())
+        .unwrap_or_else(|err| {
+            tracing::debug!("créateurs observés indisponibles : {err:#}");
+            HashMap::new()
+        })
 }
 
 /// Exécute en secours une action système whitelistée via `pkexec` (aucun chemin libre).
@@ -107,9 +128,11 @@ pub fn execute_via_pkexec(req: &CleanupRequest) -> Result<ExecutionResult> {
         bail!("aucun chemin libre n'est autorisé pour les actions système privilégiées");
     }
 
-    let helper_bin = resolve_helper_binary()?;
+    if !Path::new(HELPER_BIN).exists() {
+        bail!("binaire {HELPER_BIN} introuvable : installez le paquet ou `install.sh --system`");
+    }
     let mut cmd = Command::new("pkexec");
-    cmd.arg(&helper_bin)
+    cmd.arg(HELPER_BIN)
         .arg("--exec-whitelisted")
         .arg(id.as_str());
     if let Some(k) = req.keep_count {
@@ -118,7 +141,7 @@ pub fn execute_via_pkexec(req: &CleanupRequest) -> Result<ExecutionResult> {
 
     let out = cmd
         .output()
-        .with_context(|| format!("échec de lancement de pkexec {}", helper_bin.display()))?;
+        .with_context(|| format!("échec de lancement de pkexec {HELPER_BIN}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if stderr.is_empty() {
@@ -136,24 +159,10 @@ pub fn execute_via_pkexec(req: &CleanupRequest) -> Result<ExecutionResult> {
     Ok(parsed)
 }
 
-fn resolve_helper_binary() -> Result<PathBuf> {
-    let system_bin = PathBuf::from("/usr/lib/cendre/cendre-helper");
-    if system_bin.exists() {
-        return Ok(system_bin);
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join("cendre-helper");
-        if sibling.exists() {
-            return Ok(sibling);
-        }
-    }
-    bail!("binaire /usr/lib/cendre/cendre-helper introuvable")
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]

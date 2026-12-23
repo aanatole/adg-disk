@@ -1,4 +1,4 @@
-//! Base historique embarquée `redb` : scans, agrégats par répertoire, propriétaires et créateurs observés.
+//! Base historique embarquée `redb` : scans, agrégats par répertoire et propriétaires.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -15,8 +15,6 @@ const DIR_HISTORY_TABLE: TableDefinition<(u64, &str), (u64, u64)> =
     TableDefinition::new("dir_history");
 const OWNER_HISTORY_TABLE: TableDefinition<(u64, &str), (u64, u64)> =
     TableDefinition::new("owner_history");
-const OBSERVED_CREATORS_TABLE: TableDefinition<&str, &str> =
-    TableDefinition::new("observed_creators");
 
 /// Métadonnées d'un scan historisé.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,7 +69,6 @@ impl HistoryStore {
             let _ = write_txn.open_table(SCANS_TABLE)?;
             let _ = write_txn.open_table(DIR_HISTORY_TABLE)?;
             let _ = write_txn.open_table(OWNER_HISTORY_TABLE)?;
-            let _ = write_txn.open_table(OBSERVED_CREATORS_TABLE)?;
         }
         write_txn.commit()?;
 
@@ -276,29 +273,6 @@ impl HistoryStore {
         Ok(series)
     }
 
-    /// Enregistre le créateur observé (fanotify) d'un chemin.
-    pub fn record_observed_creator(&self, path: &str, creator: &str) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
-        {
-            let mut table = write_txn.open_table(OBSERVED_CREATORS_TABLE)?;
-            table.insert(path, creator)?;
-        }
-        write_txn.commit()?;
-        Ok(())
-    }
-
-    /// Charge toute la table des créateurs observés (`path -> creator`).
-    pub fn load_observed_creators(&self) -> Result<HashMap<String, String>> {
-        let read_txn = self.db.begin_read()?;
-        let table = read_txn.open_table(OBSERVED_CREATORS_TABLE)?;
-        let mut map = HashMap::new();
-        for entry in table.iter()? {
-            let (k, v) = entry?;
-            map.insert(k.value().to_string(), v.value().to_string());
-        }
-        Ok(map)
-    }
-
     /// Supprime les scans les plus anciens en conservant les `keep_last` derniers.
     pub fn prune_old_scans(&self, keep_last: usize) -> Result<usize> {
         let scans = self.list_scans(None)?;
@@ -446,15 +420,6 @@ mod tests {
             .owner_timeseries("cargo", Some(Path::new("/data")))
             .unwrap();
         assert_eq!(ts, vec![(1000, 4096), (2000, 20480)]);
-
-        store
-            .record_observed_creator("/data/foo.iso", "curl")
-            .unwrap();
-        let creators = store.load_observed_creators().unwrap();
-        assert_eq!(
-            creators.get("/data/foo.iso").map(String::as_str),
-            Some("curl")
-        );
 
         assert_eq!(store.prune_old_scans(1).unwrap(), 1);
         assert_eq!(store.list_scans(None).unwrap().len(), 1);

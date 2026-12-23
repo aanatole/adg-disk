@@ -17,6 +17,5 @@ cendre-sources = { path = "../cendre-sources" }
 chrono.workspace = true
 eframe.workspace = true
 egui.workspace = true
-libc.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

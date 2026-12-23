@@ -14,9 +14,9 @@ pub use history::{
     GrowthSummary, HistoryStore, OwnerDiff, OwnerSeries, ScanRecord, TimeSeriesPoint,
 };
 pub use snapshot::{
-    ObservedCreator, load_attribution_cache, load_observed_creators_file, load_pacman_cache,
-    load_snapshot, save_attribution_cache, save_observed_creators, save_pacman_cache,
-    save_snapshot,
+    ObservedCreator, UNKNOWN_UID, load_attribution_cache, load_observed_creators_file,
+    load_pacman_cache, load_snapshot, save_attribution_cache, save_observed_creators,
+    save_pacman_cache, save_snapshot,
 };
 
 /// Répertoire d'état système partagé (écrit par root/hook/helper, lisible par tous).
@@ -75,6 +75,7 @@ pub fn load_pacman_db_smart(paths: &IndexPaths) -> PacmanDb {
         Path::new(DEFAULT_PACMAN_LOCAL_DIR),
         &paths.system_pacman_cache_path,
         &paths.pacman_cache_path,
+        unsafe { libc::geteuid() } == 0,
     )
 }
 
@@ -82,6 +83,7 @@ pub fn load_pacman_db_smart_from(
     pacman_local_dir: &Path,
     system_cache: &Path,
     user_cache: &Path,
+    is_root: bool,
 ) -> PacmanDb {
     let local_mtime = fs::metadata(pacman_local_dir)
         .and_then(|m| m.modified())
@@ -101,11 +103,7 @@ pub fn load_pacman_db_smart_from(
 
     let db = PacmanDb::load_from(pacman_local_dir);
     if !db.is_empty() {
-        let target = if unsafe { libc::geteuid() } == 0 {
-            system_cache
-        } else {
-            user_cache
-        };
+        let target = if is_root { system_cache } else { user_cache };
         let _ = save_pacman_cache(&db, target);
     }
     db
@@ -121,24 +119,19 @@ fn is_cache_fresh(cache_path: &Path, source_mtime: Option<SystemTime>) -> bool {
     }
 }
 
-/// Charge les créateurs observés (Couche 5) accessibles à l'utilisateur `uid` :
-/// combine `/var/lib/cendre/observed.zst` (filtré sur `uid == 0 || uid == current_uid`)
-/// et l'historique utilisateur `history.redb`.
-pub fn load_observed_creators_for_uid(paths: &IndexPaths, uid: u32) -> HashMap<String, String> {
-    let mut merged = HashMap::new();
-    if let Ok(sys_map) = load_observed_creators_file(&paths.system_observed_path) {
-        for (path, entry) in sys_map {
-            if entry.uid == 0 || entry.uid == uid {
-                merged.insert(path, entry.owner);
-            }
-        }
-    }
-    if let Ok(history) = HistoryStore::open(&paths.history_db_path)
-        && let Ok(user_map) = history.load_observed_creators()
-    {
-        merged.extend(user_map);
-    }
-    merged
+/// Restreint les créateurs observés à ce que l'utilisateur `uid` peut consulter : ses propres
+/// fichiers et ceux créés par root hors de `/home`. Root voit tout.
+pub fn visible_creators(
+    creators: HashMap<String, ObservedCreator>,
+    uid: u32,
+) -> HashMap<String, String> {
+    creators
+        .into_iter()
+        .filter(|(path, entry)| {
+            uid == 0 || entry.uid == uid || (entry.uid == 0 && !path.starts_with("/home/"))
+        })
+        .map(|(path, entry)| (path, entry.owner))
+        .collect()
 }
 
 fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -170,7 +163,7 @@ mod tests {
         )
         .unwrap();
 
-        let db1 = load_pacman_db_smart_from(&pacman_dir, &sys_cache, &user_cache);
+        let db1 = load_pacman_db_smart_from(&pacman_dir, &sys_cache, &user_cache, false);
         assert_eq!(db1.packages.len(), 1);
         assert!(user_cache.exists());
 
@@ -187,11 +180,31 @@ mod tests {
         fs::write(&marker, b"").unwrap();
         fs::remove_file(&marker).unwrap();
 
-        let db2 = load_pacman_db_smart_from(&pacman_dir, &sys_cache, &user_cache);
+        let db2 = load_pacman_db_smart_from(&pacman_dir, &sys_cache, &user_cache, false);
         assert_eq!(
             db2.packages.len(),
             2,
             "le cache obsolète aurait dû être invalidé"
         );
+    }
+
+    #[test]
+    fn creators_of_other_users_are_hidden() {
+        let entry = |uid, owner: &str| ObservedCreator {
+            uid,
+            owner: owner.into(),
+        };
+        let all = HashMap::from([
+            ("/home/a/f".to_string(), entry(1000, "curl")),
+            ("/home/b/f".to_string(), entry(1001, "wget")),
+            ("/home/b/g".to_string(), entry(0, "sudo")),
+            ("/home/b/h".to_string(), entry(UNKNOWN_UID, "pid:7")),
+            ("/var/log/x".to_string(), entry(0, "systemd")),
+        ]);
+
+        let mut seen: Vec<String> = visible_creators(all.clone(), 1000).into_keys().collect();
+        seen.sort();
+        assert_eq!(seen, ["/home/a/f", "/var/log/x"]);
+        assert_eq!(visible_creators(all, 0).len(), 5);
     }
 }

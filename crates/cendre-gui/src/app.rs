@@ -6,10 +6,10 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use cendre_core::{NodeId, ScanOptions, ScanProgress, ScanTree, format_bytes, scan};
-use cendre_helper::{HelperClient, execute_via_pkexec};
+use cendre_helper::{HelperClient, execute_via_pkexec, load_observed_creators};
 use cendre_index::{
-    HistoryStore, IndexPaths, load_attribution_cache, load_observed_creators_for_uid,
-    load_pacman_db_smart, load_snapshot, save_attribution_cache, save_snapshot,
+    HistoryStore, IndexPaths, load_attribution_cache, load_pacman_db_smart, load_snapshot,
+    save_attribution_cache, save_snapshot,
 };
 use cendre_sources::{
     ActionLog, ActionLogEntry, AttributionReport, CleanupActionId, CleanupRequest, DetectorContext,
@@ -208,8 +208,7 @@ impl CendreApp {
                     let findings = run_all_detectors(&ctx);
                     let home = ctx.home.clone();
                     let xdg = XdgResolver::load(&home, &pacman);
-                    let uid = unsafe { libc::getuid() };
-                    let observed = load_observed_creators_for_uid(&idx_paths, uid);
+                    let observed = load_observed_creators();
                     let report = attribute_tree(&mut tree, &pacman, &findings, &xdg, &observed);
 
                     if !progress_bg.is_cancelled() {
