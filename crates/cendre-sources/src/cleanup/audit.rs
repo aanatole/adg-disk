@@ -2,12 +2,16 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Entrée du journal d'actions (`~/.local/state/cendre/actions.log`).
+/// Journal du helper root, dans son `StateDirectory` : `/root` y est en lecture seule.
+const SYSTEM_LOG_PATH: &str = "/var/lib/cendre/actions.log";
+
+/// Entrée du journal d'actions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionLogEntry {
     pub timestamp: String,
@@ -26,6 +30,14 @@ pub struct ActionLog {
 }
 
 impl ActionLog {
+    /// Journal des actions exécutées par le helper root.
+    pub fn system() -> Self {
+        Self {
+            path: PathBuf::from(SYSTEM_LOG_PATH),
+        }
+    }
+
+    /// Journal de l'utilisateur courant (`~/.local/state/cendre/actions.log`).
     pub fn default_user() -> Self {
         let state_home = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
@@ -43,6 +55,7 @@ impl ActionLog {
         let mut f = OpenOptions::new()
             .create(true)
             .append(true)
+            .mode(0o600)
             .open(&self.path)?;
         let line = serde_json::to_string(entry)?;
         writeln!(f, "{line}")?;

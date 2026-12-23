@@ -292,7 +292,7 @@ impl SourceDetector for BtrfsSnapshotsDetector {
             apparent_bytes: total_referenced,
             paths,
             items,
-            recommended_action: Some("snapper delete (garder les derniers)".to_string()),
+            recommended_action: Some("snapper cleanup number".to_string()),
             action_id: Some("snapper_delete_old".to_string()),
             confidence: Confidence::Certain,
             requires_root: true,

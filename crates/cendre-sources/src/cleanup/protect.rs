@@ -1,116 +1,126 @@
 //! Garde-fous : chemins protégés et processus actifs.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::{fs, io};
 
 use crate::pacman::PacmanDb;
+
+/// Zones système jamais supprimées directement.
+const PROTECTED_PREFIXES: &[&str] = &[
+    "/usr",
+    "/etc",
+    "/opt",
+    "/boot",
+    "/root",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/run",
+    "/var/lib",
+    "/.snapshots",
+    "/timeshift-btrfs",
+];
+
+/// Secrets de l'utilisateur, relatifs à son dossier personnel.
+const SENSITIVE_HOME_DIRS: &[&str] =
+    &[".ssh", ".gnupg", ".password-store", ".local/share/keyrings"];
+
+/// Identité de l'appelant, injectable pour les tests.
+struct Caller {
+    home: Option<PathBuf>,
+    is_root: bool,
+}
+
+impl Caller {
+    fn current() -> Self {
+        Self {
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            is_root: unsafe { libc::geteuid() } == 0,
+        }
+    }
+}
 
 /// Vérifie qu'un chemin n'est pas protégé contre la suppression directe.
 ///
 /// Refuse systématiquement :
 /// - tout chemin relatif ou contenant `.` / `..`
-/// - `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/bin`, `/sbin`, `/lib`, `/lib64`,
-///   `/proc`, `/sys`, `/dev`, `/run`, `/var/lib`, `/.snapshots`, `/timeshift-btrfs`
+/// - `/`, les zones de `PROTECTED_PREFIXES` et leurs ancêtres
+/// - le dossier personnel, ses secrets (`SENSITIVE_HOME_DIRS`) et leurs ancêtres
 /// - `/home` et le dossier d'un autre utilisateur (ou tout `/home` en tant que root)
-/// - tout chemin dont un ancêtre (après résolution du parent sans suivre le dernier composant)
-///   pointe vers une zone protégée ou appartient à un paquet pacman.
+/// - tout fichier d'un paquet pacman et tout répertoire qui en contient
+///
+/// La vérification porte aussi sur le chemin dont le parent est résolu, sans jamais suivre le
+/// dernier composant.
 pub fn is_protected_path(path: &Path, pacman: &PacmanDb) -> bool {
-    use std::path::Component;
-
-    if !path.is_absolute() {
-        return true;
-    }
-
-    for comp in path.components() {
-        if matches!(comp, Component::ParentDir | Component::CurDir) {
-            return true;
-        }
-    }
-
-    if is_protected_lexical(path, pacman) {
-        return true;
-    }
-
-    // Résoudre le parent existant le plus proche sans jamais canonicaliser le dernier composant.
-    if let Some(parent) = path.parent() {
-        let mut suffix_parts: Vec<&std::ffi::OsStr> = Vec::new();
-        if let Some(name) = path.file_name() {
-            suffix_parts.push(name);
-        }
-        let mut cur = Some(parent);
-        while let Some(anc) = cur {
-            if fs::symlink_metadata(anc).is_ok() {
-                let Ok(canon_anc) = fs::canonicalize(anc) else {
-                    return true;
-                };
-                let mut resolved = canon_anc;
-                for part in suffix_parts.iter().rev() {
-                    resolved.push(part);
-                }
-                if is_protected_lexical(&resolved, pacman) {
-                    return true;
-                }
-                break;
-            }
-            if let Some(name) = anc.file_name() {
-                suffix_parts.push(name);
-            }
-            cur = anc.parent();
-        }
-    }
-
-    false
+    is_protected_for(path, pacman, &Caller::current())
 }
 
-fn is_protected_lexical(path: &Path, pacman: &PacmanDb) -> bool {
-    if path == Path::new("/") {
+fn is_protected_for(path: &Path, pacman: &PacmanDb, caller: &Caller) -> bool {
+    if !is_plain_absolute(path) || is_protected_lexical(path, pacman, caller) {
         return true;
     }
+    match resolve_parent(path) {
+        Ok(resolved) => resolved != path && is_protected_lexical(&resolved, pacman, caller),
+        Err(_) => true,
+    }
+}
 
-    let protected_prefixes = [
-        "/usr",
-        "/etc",
-        "/opt",
-        "/boot",
-        "/root",
-        "/bin",
-        "/sbin",
-        "/lib",
-        "/lib64",
-        "/proc",
-        "/sys",
-        "/dev",
-        "/run",
-        "/var/lib",
-        "/.snapshots",
-        "/timeshift-btrfs",
-    ];
-    for prefix in protected_prefixes {
-        let p = Path::new(prefix);
-        if path == p || path.starts_with(prefix) {
-            return true;
+/// Chemin absolu sans composant `.` ni `..`.
+pub(super) fn is_plain_absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+}
+
+/// Résout l'ancêtre existant le plus proche, sans canonicaliser le dernier composant.
+fn resolve_parent(path: &Path) -> io::Result<PathBuf> {
+    for ancestor in path.ancestors().skip(1) {
+        if fs::symlink_metadata(ancestor).is_ok() {
+            let suffix = path.strip_prefix(ancestor).unwrap_or(path);
+            return Ok(fs::canonicalize(ancestor)?.join(suffix));
         }
     }
+    Ok(path.to_path_buf())
+}
 
-    // Protéger /home lui-même, les dossiers des autres utilisateurs, et tout /home en root.
-    if path == Path::new("/home") {
+/// Vrai si supprimer `path` toucherait `zone` : l'un contient l'autre.
+fn overlaps(path: &Path, zone: &Path) -> bool {
+    path.starts_with(zone) || zone.starts_with(path)
+}
+
+fn is_protected_lexical(path: &Path, pacman: &PacmanDb, caller: &Caller) -> bool {
+    if PROTECTED_PREFIXES
+        .iter()
+        .any(|zone| overlaps(path, Path::new(zone)))
+    {
         return true;
     }
+
+    if let Some(home) = &caller.home
+        && (home.starts_with(path)
+            || SENSITIVE_HOME_DIRS
+                .iter()
+                .any(|dir| overlaps(path, &home.join(dir))))
+    {
+        return true;
+    }
+
     if path.starts_with("/home") {
-        let is_root = unsafe { libc::geteuid() } == 0;
-        if is_root {
-            return true;
-        }
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            if !home.starts_with("/home") || !path.starts_with(&home) || path == home {
-                return true;
-            }
-        } else {
+        let in_own_home = caller
+            .home
+            .as_ref()
+            .is_some_and(|home| home.starts_with("/home") && path.starts_with(home));
+        if caller.is_root || !in_own_home {
             return true;
         }
     }
 
-    pacman.owner_of(path).is_some()
+    pacman.owner_of(path).is_some() || pacman.owns_files_under(path)
 }
 
 /// Vérifie si l'un des processus donnés tourne actuellement via `/proc/*/comm`.
@@ -134,6 +144,23 @@ pub fn is_process_running(names: &[&str]) -> bool {
         }
     }
     false
+}
+
+/// Avertit si le programme propriétaire de `path` est en cours d'exécution.
+pub(super) fn active_warning_for_path(path: &Path) -> Option<String> {
+    let s = path.to_string_lossy().to_lowercase();
+    if s.contains("mozilla") || s.contains("firefox") {
+        if is_process_running(&["firefox", "firefox-esr", "firefox-bin"]) {
+            return Some("Attention : Firefox est actuellement ouvert.".into());
+        }
+    } else if (s.contains("chromium") || s.contains("chrome"))
+        && is_process_running(&["chromium", "chrome", "google-chrome"])
+    {
+        return Some("Attention : Chromium/Chrome est actuellement ouvert.".into());
+    } else if s.contains("code") && is_process_running(&["code", "codium"]) {
+        return Some("Attention : VS Code/Codium est actuellement ouvert.".into());
+    }
+    None
 }
 
 #[cfg(test)]
@@ -193,5 +220,53 @@ mod tests {
         let ok_cache = tmp.path().join("user_cache/mesa");
         fs::create_dir_all(&ok_cache).unwrap();
         assert!(!is_protected_path(&ok_cache, &db));
+    }
+
+    #[test]
+    fn home_secrets_and_their_ancestors_are_protected() {
+        let db = PacmanDb::default();
+        let user = Caller {
+            home: Some("/home/jean".into()),
+            is_root: false,
+        };
+        let protected = |p: &str| is_protected_for(Path::new(p), &db, &user);
+
+        for path in [
+            "/home/jean",
+            "/home/jean/.ssh",
+            "/home/jean/.ssh/id_ed25519",
+            "/home/jean/.gnupg",
+            "/home/jean/.local/share",
+            "/home/autre/.cache",
+            "/var",
+        ] {
+            assert!(protected(path), "{path} doit être protégé");
+        }
+        for path in ["/home/jean/.cache/mesa", "/home/jean/.local/share/Trash"] {
+            assert!(!protected(path), "{path} doit être autorisé");
+        }
+
+        let root = Caller {
+            home: Some("/root".into()),
+            is_root: true,
+        };
+        assert!(is_protected_for(
+            Path::new("/home/jean/.cache/mesa"),
+            &db,
+            &root
+        ));
+    }
+
+    #[test]
+    fn directory_holding_packaged_files_is_protected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = tmp.path().join("site-1.0-1");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("desc"), "%NAME%\nsite\n").unwrap();
+        fs::write(pkg.join("files"), "%FILES%\nsrv/http/index.html\n").unwrap();
+        let db = PacmanDb::load_from(tmp.path());
+
+        assert!(is_protected_path(Path::new("/srv/http"), &db));
+        assert!(!is_protected_path(Path::new("/srv/media"), &db));
     }
 }

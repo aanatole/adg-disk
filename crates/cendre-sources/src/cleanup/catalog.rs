@@ -86,6 +86,14 @@ impl CleanupActionId {
         }
     }
 
+    /// Actions qui opèrent sur un chemin fourni par l'appelant.
+    pub fn takes_path(self) -> bool {
+        matches!(
+            self,
+            Self::CargoCleanProject | Self::UserCacheTrash | Self::MoveToTrash | Self::Qcow2Compact
+        )
+    }
+
     /// Actions système sans chemin libre autorisées dans le helper root (`cendre-helper`).
     pub fn allowed_in_root_helper(self) -> bool {
         matches!(
@@ -120,7 +128,7 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
             id_str: "paccache_keep2".into(),
             title: "Nettoyer le cache pacman".into(),
             description:
-                "Conserve les 2 dernières versions et purge les paquets désinstallés (paccache)"
+                "Conserve les 2 dernières versions (réglable avec --keep) et purge les paquets désinstallés"
                     .into(),
             safety: SafetyLevel::Safe,
             reversible: false,
@@ -221,8 +229,8 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
         CleanupActionSpec {
             id: CleanupActionId::SnapperDeleteOld,
             id_str: "snapper_delete_old".into(),
-            title: "Supprimer les anciens snapshots snapper".into(),
-            description: "Supprime via snapper delete en gardant les N derniers".into(),
+            title: "Appliquer la rétention snapper".into(),
+            description: "Exécute snapper cleanup number selon NUMBER_LIMIT de chaque configuration".into(),
             safety: SafetyLevel::Confirm,
             reversible: false,
             requires_root: true,
