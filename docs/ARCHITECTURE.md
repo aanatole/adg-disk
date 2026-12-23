@@ -30,7 +30,7 @@ flowchart LR
 
     CLI -- "D-Bus org.cendre.Helper" --> HELPER
     GUI -- "D-Bus org.cendre.Helper" --> HELPER
-    FAN -- "Créateurs observés" --> IDX
+    HELPER -- "Créateurs observés, filtrés par UID" --> CLI & GUI
 ```
 
 Seul `cendre-helper` tourne avec privilèges root (activable à la demande via D-Bus). L'interface graphique et l'analyseur restent entièrement dans l'espace utilisateur.
@@ -41,7 +41,7 @@ Seul `cendre-helper` tourne avec privilèges root (activable à la demande via D
 | --- | --- | --- |
 | `cendre-core` | Scanner `statx` + `getdents64` (`crossbeam-deque`), repli `jwalk`, `io_uring` optionnel, arbre compact, `mountinfo`, diff, export `ncdu`, `/proc/*/fd` | Utilisateur |
 | `cendre-sources` | Base locale pacman (`/var/lib/pacman/local`), 15 détecteurs Arch + `open_deleted`, marqueurs de projet, résolution XDG, attribution 5 couches, `cgroups v2` / `/proc/<pid>/io`, catalogue de nettoyage sûr | Utilisateur |
-| `cendre-index` | Instantanés `postcard` + `zstd` (< 300 ms au démarrage), base transactionnelle `redb` (historique scans, répertoires, propriétaires, créateurs observés) | Utilisateur |
+| `cendre-index` | Instantanés `postcard` + `zstd` (< 300 ms au démarrage), base transactionnelle `redb` (historique scans, répertoires, propriétaires) | Utilisateur |
 | `cendre-helper` | Service D-Bus `zbus` (`org.cendre.Helper`) protégé par Polkit avec liste blanche fermée d'actions + démon `fanotify` optionnel | Root restreint |
 | `cendre-cli` | Binaire `cendre` (`scan`, `sources`, `programs`, `growth`, `live`, `clean`, `open-deleted`, `refresh-pacman-index`) | Utilisateur |
 | `cendre-gui` | Binaire `cendre-gui` (`egui`/`eframe`, 0 % CPU au repos, 5 vues + treemap squarified + modale de confirmation + journal) | Utilisateur |
@@ -62,17 +62,36 @@ Seul `cendre-helper` tourne avec privilèges root (activable à la demande via D
 | 2. Sources connues | 15 détecteurs Arch (cargo, pacman, AUR, journald, coredump, Docker, Podman, Flatpak, snapper/qgroups, VM, navigateurs, corbeille…) | Certaine |
 | 3. Marqueurs projet | `CACHEDIR.TAG`, `Cargo.toml`, `package.json`, `.git`, `pyproject.toml`, `go.mod`, `project.godot`, `CMakeLists.txt` | Forte |
 | 4. Chemins XDG | `~/.cache/<x>`, `~/.config/<x>`, `~/.local/share/<x>`, `~/.var/app/<id>` via table d'alias + `.desktop` + `/usr/bin` | Moyenne |
-| 5. Observation | Démon `fanotify` (`FAN_REPORT_DFID_NAME`) enregistrant le processus/paquet créateur dans `redb` | Observée |
+| 5. Observation | Démon `fanotify` (`FAN_REPORT_DFID_NAME`) enregistrant le processus/paquet créateur dans `/var/lib/cendre/observed.zst` | Observée |
 
 L'agrégation par propriétaire additionne uniquement la taille propre de chaque nœud (`node.allocated_bytes - sum(children.allocated_bytes)`), garantissant que la somme des propriétaires + orphelins égale exactement le total du scan sans double comptage.
 
 ## Sécurité et nettoyage sûr
 
+Le module `cendre-sources::cleanup` est découpé par responsabilité :
+
+| Fichier | Rôle |
+| --- | --- |
+| `catalog.rs` | Liste fermée des actions et leurs propriétés (`requires_root`, `takes_path`, sûreté) |
+| `plan.rs` | `ActionPlan` : opération typée, construite une fois par demande, affichée par `simulate_action` et lancée par `execute_action` |
+| `protect.rs` | Chemins protégés et programmes ouverts |
+| `trash.rs` | Corbeille FreeDesktop |
+| `audit.rs` | Journal JSONL des exécutions |
+
+
 - Aucun appel shell libre ni chemin libre dans `cendre-helper` : API D-Bus fermée aux seules 6 actions système (`PaccacheKeep2`, `JournalVacuum`, `CoredumpClean`, `DockerPrune`, `PacmanOrphansRemove`, `SnapperDeleteOld`), authentification Polkit sur `SimulateAction`, `ExecuteAction`, `GetRootSourceStats` et `GetRecentFanotifyEvents`, et accès D-Bus limité à `root` et au groupe `wheel`.
-- Garde `is_protected_path` refusant tout chemin relatif ou contenant `.` / `..`, sans jamais canonicaliser le dernier composant (un lien symbolique vers un projet n'expose jamais sa cible), interdisant `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, `/home` d'autrui, les fichiers appartenant à un paquet pacman et la suppression fichier par fichier dans `/.snapshots` ou `/timeshift-btrfs`.
-- Un seul processus `cendre-helper` configuré par `/etc/cendre/helper.conf` (`CENDRE_FANOTIFY=1`), écrivant l'état partagé dans `/var/lib/cendre/` (lisible par les utilisateurs, filtré par UID). Note : le durcissement systemd et les actions privilèges restent à valider sur une VM Arch réelle.
+- Garde `is_protected_path` refusant tout chemin relatif ou contenant `.` / `..`, sans jamais canonicaliser le dernier composant (un lien symbolique vers un projet n'expose jamais sa cible). Les zones protégées (`/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, `/.snapshots`, `/timeshift-btrfs`, dossier personnel et ses secrets, `/home` d'autrui, fichiers d'un paquet pacman) sont comparées dans les deux sens : un chemin à l'intérieur d'une zone est refusé, un ancêtre qui la contient aussi. La garde ne s'applique qu'aux actions qui reçoivent un chemin.
+- Un seul processus `cendre-helper` configuré par `/etc/cendre/helper.conf` (`CENDRE_FANOTIFY=1`), écrivant son état dans `/var/lib/cendre/`. `pacman-db.zst` est public ; `observed.zst` et `actions.log` sont réservés à root (`0600`). `GetObservedCreators` filtre les créateurs selon l'UID donné par le bus : l'appelant voit ses fichiers et ceux de root hors de `/home`. Un auteur non identifié (`UNKNOWN_UID`) n'est montré qu'à root.
+- Secours `pkexec` limité au binaire installé `/usr/lib/cendre/cendre-helper`, jamais à un binaire voisin de l'appelant. Note : le durcissement systemd et les actions privilèges restent à valider sur une VM Arch réelle.
 - Vérification préalable qu'aucun processus cible (Firefox, Chromium, VS Code…) ne tourne avant de toucher son cache.
-- Déplacement réversible vers la corbeille FreeDesktop XDG (`~/.local/share/Trash`) par défaut ; journal d'audit JSONL dans `~/.local/state/cendre/actions.log`.
+- Corbeille FreeDesktop par défaut : renommage dans la corbeille personnelle, sinon dans celle du volume (`$top/.Trash/$uid` ou `$top/.Trash-$uid`), sinon copie. Le nom est réservé par création exclusive du `.trashinfo` ; la copie conserve liens symboliques, droits et dates, et refuse fichiers spéciaux et montages imbriqués. Un échec laisse la source intacte.
+- Journal d'audit JSONL dans `~/.local/state/cendre/actions.log`, et `/var/lib/cendre/actions.log` pour le helper. Échecs compris. Un journal inaccessible est signalé par `ExecutionResult::audit_warning` sans masquer le résultat.
+- Orphelins calculés comme `pacman -Qdtq` : installés comme dépendance et requis par aucun paquet, `optdepends` et `provides` compris.
+- Dans la GUI, les marques de l'arborescence sont des chemins (`marks.rs`), car un `NodeId` ne vaut que pour un scan. `cleanup_modal.rs` simule, confirme et exécute un lot de demandes, et garde affichées celles qui ont échoué.
+
+## Formats persistants
+
+Chaque fichier `zstd` commence par la version de son propre format (`cendre-index/src/snapshot.rs`). Changer une structure impose d'incrémenter sa version : le fichier ancien est alors ignoré et recalculé.
 
 ## Risques et parades
 
