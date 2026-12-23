@@ -26,6 +26,7 @@ use crate::widgets::{
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(80);
+const FOOTER_HEIGHT: f32 = 30.0;
 
 /// Demande exécutée avec succès.
 pub type Completed = (CleanupRequest, ExecutionResult);
@@ -265,8 +266,7 @@ impl CleanupModal {
                 );
             });
         });
-        draw_footer_separator(ui);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        draw_footer(ui, |ui| {
             if secondary_button(ui, "Annuler").clicked() {
                 self.open = false;
             }
@@ -310,7 +310,6 @@ impl CleanupModal {
         if !self.failures.is_empty() {
             draw_message(ui, &self.failures.join("\n"), DANGER_RED);
         }
-        draw_footer_separator(ui);
         self.draw_buttons(ui, is_running);
     }
 
@@ -446,7 +445,7 @@ impl CleanupModal {
 
     fn draw_buttons(&mut self, ui: &mut egui::Ui, is_running: bool) {
         let can_run = !is_running && self.jobs.iter().any(|job| job.runnable().is_some());
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        draw_footer(ui, |ui| {
             ui.add_enabled_ui(can_run, |ui| {
                 let run = if self.permanent {
                     danger_button(ui, "Supprimer définitivement")
@@ -540,10 +539,16 @@ fn draw_backdrop(ctx: &egui::Context) {
         });
 }
 
-fn draw_footer_separator(ui: &mut egui::Ui) {
+/// Pied de modale : séparateur, puis boutons alignés à droite.
+fn draw_footer(ui: &mut egui::Ui, add_buttons: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(14.0);
     ui.separator();
     ui.add_space(10.0);
+    ui.allocate_ui_with_layout(
+        Vec2::new(ui.available_width(), FOOTER_HEIGHT),
+        Layout::right_to_left(Align::Center),
+        add_buttons,
+    );
 }
 
 fn draw_message(ui: &mut egui::Ui, message: &str, color: Color32) {

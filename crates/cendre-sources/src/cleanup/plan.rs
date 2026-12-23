@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
+use cendre_core::format_bytes;
 
 use super::CleanupRequest;
 use super::catalog::CleanupActionId;
@@ -396,6 +397,14 @@ impl ActionPlan {
         }
         let before = self.measured.as_deref().map(allocated_size);
         let (success, message) = self.run_operation()?;
+        if matches!(self.operation, Operation::MoveToTrash(_)) {
+            let size = format_bytes(before.unwrap_or_default());
+            return Ok(Outcome {
+                success,
+                bytes_freed: 0,
+                message: format!("{message} ({size} récupérables au vidage)"),
+            });
+        }
         let bytes_freed = match (before, &self.measured) {
             (Some(before), Some(dir)) => before.saturating_sub(allocated_size(dir)),
             _ if success => self.known_size,

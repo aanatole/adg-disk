@@ -137,7 +137,7 @@ impl CendreHelperService {
     pub fn simulate_whitelisted(action_id: &str, params_json: &str) -> Result<String, String> {
         let req = Self::parse_helper_request(action_id, params_json)?;
         let pacman = PacmanDb::load_default();
-        let sim = simulate_action(&req, &pacman).map_err(|e| e.to_string())?;
+        let sim = simulate_action(&req, &pacman).map_err(|e| format!("{e:#}"))?;
         serde_json::to_string(&sim).map_err(|e| e.to_string())
     }
 
@@ -146,7 +146,7 @@ impl CendreHelperService {
         let req = Self::parse_helper_request(action_id, params_json)?;
         let pacman = PacmanDb::load_default();
         let log = ActionLog::system();
-        let res = execute_action(&req, &pacman, &log).map_err(|e| e.to_string())?;
+        let res = execute_action(&req, &pacman, &log).map_err(|e| format!("{e:#}"))?;
         serde_json::to_string(&res).map_err(|e| e.to_string())
     }
 }

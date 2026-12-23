@@ -165,7 +165,7 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
             id: CleanupActionId::CargoCleanProject,
             id_str: "cargo_clean_project".into(),
             title: "Nettoyer un target/ Cargo".into(),
-            description: "Exécute cargo clean sur le projet cible ou l'envoie à la corbeille"
+            description: "Exécute cargo clean sur le projet cible"
                 .into(),
             safety: SafetyLevel::Safe,
             reversible: false,

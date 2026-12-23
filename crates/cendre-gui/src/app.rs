@@ -764,7 +764,10 @@ impl eframe::App for CendreApp {
                                 status_dot(ui, OK_GREEN, 8.0);
                                 ui.colored_label(
                                     OK_GREEN,
-                                    format!("Nettoyage terminé ({}) : {msg}", format_bytes(freed)),
+                                    format!(
+                                        "Nettoyage terminé ({} libérés) : {msg}",
+                                        format_bytes(freed)
+                                    ),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let (r, resp) =
