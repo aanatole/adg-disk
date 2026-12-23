@@ -535,6 +535,12 @@ fn main() -> Result<()> {
                 format_bytes(res.bytes_freed),
                 res.message
             );
+            if let Some(warning) = &res.audit_warning {
+                eprintln!("ALERTE   : {warning}");
+            }
+            if !res.success {
+                std::process::exit(1);
+            }
         }
         Commands::Live { interval, count } => {
             let mut monitor = LiveIoMonitor::new();

@@ -232,13 +232,19 @@ impl ActionPlan {
             ),
             CleanupActionId::UserCacheTrash | CleanupActionId::MoveToTrash => {
                 let path = target_path();
-                let details = format!("Cible : {}", path.display());
-                let operation = if req.permanent {
-                    Operation::Delete(path)
+                let (operation, details) = if req.permanent {
+                    (Operation::Delete(path), "Suppression sans retour possible")
                 } else {
-                    Operation::MoveToTrash(path)
+                    (
+                        Operation::MoveToTrash(path),
+                        "L'espace n'est récupéré qu'au vidage de la corbeille",
+                    )
                 };
-                (operation, target.map(Path::to_path_buf), details)
+                (
+                    operation,
+                    target.map(Path::to_path_buf),
+                    details.to_string(),
+                )
             }
             CleanupActionId::FlatpakUnused => (
                 single("flatpak", &["uninstall", "--unused", "-y"]),

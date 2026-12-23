@@ -1,12 +1,12 @@
 //! Vue 3 : Arborescence virtualisée + marquage style dua + Treemap synchronisé.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use cendre_core::{FileKind, NodeId, ScanTree, format_bytes};
 use egui::{Align, CornerRadius, CursorIcon, Layout, Margin, RichText, Sense, Vec2};
 
 use crate::icons::{Icon, paint_icon};
+use crate::marks::Marks;
 use crate::theme::{
     ACCENT_AMBER, ACCENT_EMBER, ACCENT_SKY, BG_ELEVATED, BG_HOVER, TEXT_MUTED, TEXT_PRIMARY,
     TEXT_SECONDARY,
@@ -19,16 +19,14 @@ use crate::widgets::{
 
 pub struct TreeViewState {
     pub current_dir: NodeId,
-    pub marked_nodes: HashSet<NodeId>,
-    pub trash_feedback: Option<String>,
+    pub marks: Marks,
 }
 
 impl Default for TreeViewState {
     fn default() -> Self {
         Self {
             current_dir: NodeId::ROOT,
-            marked_nodes: HashSet::new(),
-            trash_feedback: None,
+            marks: Marks::default(),
         }
     }
 }
@@ -110,38 +108,27 @@ pub fn draw_tree_view(
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let marked_count = state.marked_nodes.len();
-                    if marked_count > 0 {
-                        let marked_bytes: u64 = state
-                            .marked_nodes
-                            .iter()
-                            .filter_map(|&id| tree.get(id))
-                            .map(|n| n.allocated_bytes)
-                            .sum();
-                        if danger_icon_button(ui, Icon::Trash, "Corbeille").clicked() {
-                            trash_requests = state
-                                .marked_nodes
-                                .iter()
-                                .map(|&id| tree.node_path(id))
-                                .collect();
-                        }
-                        if secondary_button(ui, "Effacer").clicked() {
-                            state.marked_nodes.clear();
-                        }
-                        pill_badge(
-                            ui,
-                            &format!("{marked_count} marqué(s) | {}", format_bytes(marked_bytes)),
-                            ACCENT_EMBER,
-                        );
+                    if state.marks.is_empty() {
+                        return;
                     }
+                    let marked = state.marks.top_level();
+                    let marked_bytes = marked.iter().map(|(_, size)| size).sum();
+                    let summary = format!(
+                        "{} marqué(s) | {}",
+                        marked.len(),
+                        format_bytes(marked_bytes)
+                    );
+                    if danger_icon_button(ui, Icon::Trash, "Corbeille").clicked() {
+                        trash_requests =
+                            marked.iter().map(|(path, _)| path.to_path_buf()).collect();
+                    }
+                    if secondary_button(ui, "Effacer").clicked() {
+                        state.marks.clear();
+                    }
+                    pill_badge(ui, &summary, ACCENT_EMBER);
                 });
             });
         });
-
-    if let Some(msg) = &state.trash_feedback {
-        ui.add_space(4.0);
-        ui.label(RichText::new(msg).small().color(TEXT_SECONDARY));
-    }
 
     ui.add_space(10.0);
     let children = tree.sorted_children(state.current_dir);
@@ -187,7 +174,8 @@ pub fn draw_tree_view(
                             let Some(node) = tree.get(cid) else {
                                 continue;
                             };
-                            let mut is_marked = state.marked_nodes.contains(&cid);
+                            let path = tree.node_path(cid);
+                            let mut is_marked = state.marks.contains(&path);
                             let row_w = ui.available_width();
                             let (row_rect, row_resp) = ui.allocate_exact_size(
                                 Vec2::new(row_w, row_height - 2.0),
@@ -220,9 +208,9 @@ pub fn draw_tree_view(
 
                             if row_ui.checkbox(&mut is_marked, "").changed() {
                                 if is_marked {
-                                    state.marked_nodes.insert(cid);
+                                    state.marks.insert(path, node.allocated_bytes);
                                 } else {
-                                    state.marked_nodes.remove(&cid);
+                                    state.marks.remove(&path);
                                 }
                             }
 

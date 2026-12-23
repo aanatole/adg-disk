@@ -93,7 +93,7 @@ pub(crate) fn source_help_info(id: &str) -> SourceHelpInfo {
         },
         "btrfs_snapshots" => SourceHelpInfo {
             what_it_is: "Instantanés Btrfs gérés par snapper ou timeshift ; la taille affichée correspond à l'espace exclusif retenu.",
-            delete_impact: "Supprime d'anciens instantanés tout en conservant les plus récents. Vous ne pourrez plus restaurer le système à ces états précis.",
+            delete_impact: "Applique la rétention `number` de snapper (NUMBER_LIMIT) ; les instantanés les plus récents sont conservés. Vous ne pourrez plus restaurer le système à ces états précis.",
             safety_label: "À confirmer",
             safety_color: WARN_YELLOW,
         },

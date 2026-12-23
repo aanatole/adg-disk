@@ -390,6 +390,7 @@ dependencies = [
  "chrono",
  "eframe",
  "egui",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]
