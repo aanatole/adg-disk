@@ -1,5 +1,6 @@
 //! Démon D-Bus privilégié `cendre-helper` + surveillance `fanotify` optionnelle.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,6 +10,7 @@ use clap::Parser;
 
 use cendre_helper::dbus_service::{BUS_NAME, CendreHelperService, FanotifyEventLog, OBJECT_PATH};
 use cendre_helper::fanotify::FanotifyWatcher;
+use cendre_index::IndexPaths;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -72,6 +74,10 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    if !args.session {
+        restrict_observed_file();
+    }
+
     let fanotify_log = Arc::new(Mutex::new(FanotifyEventLog {
         enabled: args.fanotify_daemon,
         ..Default::default()
@@ -116,6 +122,16 @@ async fn main() -> Result<()> {
     wait_for_shutdown_signal().await?;
     stop_flag.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+/// Retire l'accès public à `observed.zst`, que les versions antérieures à 0.1.7 créaient en `0644`.
+fn restrict_observed_file() {
+    let path = IndexPaths::default_user().system_observed_path;
+    match std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => tracing::warn!("droits de {} non restreints : {err}", path.display()),
+    }
 }
 
 async fn wait_for_shutdown_signal() -> Result<()> {

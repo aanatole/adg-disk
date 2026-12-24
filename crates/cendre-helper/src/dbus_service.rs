@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use cendre_index::{IndexPaths, load_observed_creators_file, visible_creators};
 use cendre_sources::{
     ActionLog, CleanupActionId, CleanupRequest, DetectorContext, PacmanDb, SystemCommandRunner,
     execute_action, list_catalog, run_all_detectors, simulate_action,
@@ -136,7 +137,7 @@ impl CendreHelperService {
     pub fn simulate_whitelisted(action_id: &str, params_json: &str) -> Result<String, String> {
         let req = Self::parse_helper_request(action_id, params_json)?;
         let pacman = PacmanDb::load_default();
-        let sim = simulate_action(&req, &pacman).map_err(|e| e.to_string())?;
+        let sim = simulate_action(&req, &pacman).map_err(|e| format!("{e:#}"))?;
         serde_json::to_string(&sim).map_err(|e| e.to_string())
     }
 
@@ -144,8 +145,8 @@ impl CendreHelperService {
     pub fn execute_whitelisted(action_id: &str, params_json: &str) -> Result<String, String> {
         let req = Self::parse_helper_request(action_id, params_json)?;
         let pacman = PacmanDb::load_default();
-        let log = ActionLog::default_user();
-        let res = execute_action(&req, &pacman, &log).map_err(|e| e.to_string())?;
+        let log = ActionLog::system();
+        let res = execute_action(&req, &pacman, &log).map_err(|e| format!("{e:#}"))?;
         serde_json::to_string(&res).map_err(|e| e.to_string())
     }
 }
@@ -213,6 +214,31 @@ impl CendreHelperService {
         let guard = self.fanotify_log.lock().expect("fanotify log mutex");
         let events = guard.since(since_seq);
         serde_json::to_string(&events).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    /// Créateurs observés visibles par l'appelant. Sans Polkit : le filtrage repose sur l'UID
+    /// fourni par le bus, que l'appelant ne peut pas falsifier.
+    async fn get_observed_creators(
+        &self,
+        #[zbus(connection)] conn: &zbus::Connection,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<String> {
+        let sender = header
+            .sender()
+            .ok_or_else(|| zbus::fdo::Error::AccessDenied("émetteur D-Bus inconnu".into()))?;
+        let uid = zbus::fdo::DBusProxy::new(conn)
+            .await?
+            .get_connection_unix_user(sender.to_owned().into())
+            .await?;
+
+        let path = IndexPaths::default_user().system_observed_path;
+        if !path.exists() {
+            return Ok("{}".into());
+        }
+        let creators = load_observed_creators_file(&path)
+            .map_err(|e| zbus::fdo::Error::Failed(format!("{e:#}")))?;
+        serde_json::to_string(&visible_creators(creators, uid))
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 
     async fn fanotify_status(&self) -> (bool, u64) {

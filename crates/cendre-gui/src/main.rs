@@ -1,7 +1,9 @@
 //! Point d'entrée de l'interface graphique `cendre-gui`.
 
 mod app;
+mod cleanup_modal;
 mod icons;
+mod marks;
 mod theme;
 mod views;
 mod widgets;

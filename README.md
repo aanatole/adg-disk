@@ -96,7 +96,7 @@ cargo build --release --locked --workspace
 | **Pièges Linux gérés** | Respecte `/proc/self/mountinfo` (sous-volumes **btrfs** inclus), distingue **alloué** (`st_blocks × 512`) et **apparent** (images `qcow2`), détecte les **fichiers supprimés encore ouverts** (`/proc/*/fd`). |
 | **15+ détecteurs Arch** | `*/target/` Cargo, `~/.cargo`/`~/.rustup`, `/var/cache/pacman/pkg`, builds AUR (`paru`/`yay`), paquets orphelins, `journald`, `coredump` par binaire, navigateurs, Flatpak OSTree, Docker (socket), Podman, snapshots btrfs (`qgroups` exclusifs), VM `qcow2`, corbeille, `npm`/`pip`/`uv`/`sccache`/`blender`/`godot`. |
 | **Instantanés & Croissance** | Rechargement instantané en **< 300 ms** au lancement (`postcard` + `zstd`), puis historique transactionnel `redb` pour voir **ce qui a grossi** entre deux scans. |
-| **Nettoyage sûr** | Simulation à blanc (`--dry-run`) obligatoire, commande exacte affichée, blocage des fichiers système/paquets pacman, corbeille XDG réversible par défaut et journal d'audit. |
+| **Nettoyage sûr** | Simulation à blanc par défaut, exécution de la commande exacte affichée, blocage des fichiers système et des paquets pacman, corbeille FreeDesktop par défaut et journal d'audit. |
 | **Surveillance en direct** | Débits `cgroups v2` (`io.stat`), `/proc/<pid>/io` et démon `fanotify` optionnel pour attraper les processus qui écrivent *maintenant*. |
 
 > [!NOTE]
@@ -144,7 +144,7 @@ flowchart LR
 
     CLI -- "D-Bus org.cendre.Helper" --> HELPER
     GUI -- "D-Bus org.cendre.Helper" --> HELPER
-    FAN -- "Créateurs observés" --> IDX
+    HELPER -- "Créateurs observés, filtrés par UID" --> CLI & GUI
 ```
 
 ---
@@ -177,6 +177,8 @@ cendre live --interval 2 --count 5
 cendre clean --list
 cendre clean journal_vacuum
 cendre clean journal_vacuum --execute
+cendre clean paccache_keep2 --keep 3 # Versions conservées par paquet (2 par défaut)
+cendre clean move_to_trash --path ~/.cache/exemple --execute
 ```
 
 ---
@@ -191,7 +193,7 @@ cendre-gui [CHEMIN]
 | :--- | :--- |
 | **Sources** | Cartes par catégorie Arch, filtres et boutons *Simuler / Nettoyer* avec modale de confirmation. |
 | **Programmes** | Tableau virtualisé par propriétaire, badge de confiance, delta de croissance et éditeur d'alias XDG (`~/.config/cendre/aliases.toml`). |
-| **Arborescence** | Exploration triée par taille allouée + marquage multi-sélection style `dua` + **Treemap squarified** interactif synchronisé. |
+| **Arborescence** | Exploration triée par taille allouée + marquage multiple style `dua`, conservé d'un scan à l'autre et traité en une seule confirmation + **Treemap squarified** interactif synchronisé. |
 | **Croissance** | Comparateur entre scans passés (par programme et par dossier) + courbe multi-séries des principaux propriétaires. |
 | **En direct** | Débits `cgroups v2` + `/proc/<pid>/io` (rafraîchis uniquement lorsque l'onglet est actif — **0 % CPU au repos**), flux `fanotify` et fichiers fantômes. |
 
@@ -199,9 +201,14 @@ cendre-gui [CHEMIN]
 
 ## 🛡️ Nettoyage sûr & Services
 
-- **Protection stricte** : refus catégorique de toucher `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/var/lib/pacman`, tout fichier appartenant à un paquet pacman, ou les fichiers individuels des snapshots btrfs.
+- **Protection stricte** : refus de `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, des snapshots btrfs, du dossier personnel entier, de ses secrets (`~/.ssh`, `~/.gnupg`, `~/.password-store`, trousseaux), de tout fichier d'un paquet pacman, et de tout répertoire qui contient l'un d'eux.
+- **Simulation fidèle** : la commande affichée est celle qui est exécutée. Une suite de commandes s'arrête au premier échec, et l'espace libéré est mesuré avant et après.
 - **Vérification des processus actifs** : bloque le nettoyage d'un cache navigateur/IDE tant que le programme tourne.
-- **Réversible par défaut** : les suppressions utilisateur passent par la corbeille FreeDesktop (`~/.local/share/Trash`), et chaque exécution est tracée dans `~/.local/state/cendre/actions.log`.
+- **Réversible par défaut** : les suppressions utilisateur passent par la corbeille FreeDesktop, celle du dossier personnel (`~/.local/share/Trash`) ou celle du volume (`.Trash-$UID`). L'espace n'est récupéré qu'au vidage. `trash_empty` ne vide que la corbeille personnelle.
+- **Paquets orphelins** : même définition que `pacman -Qdtq` ; une dépendance optionnelle d'un paquet installé n'est pas orpheline.
+- **Snapshots snapper** : `snapper cleanup number` applique la rétention `NUMBER_LIMIT` de chaque configuration.
+- **Journal d'audit** : chaque exécution, réussie ou non, est tracée dans `~/.local/state/cendre/actions.log`, et dans `/var/lib/cendre/actions.log` pour les actions du helper. Si le journal ne peut pas être écrit, le résultat est affiché avec un avertissement.
+- **Confidentialité** : les créateurs observés par `fanotify` (`/var/lib/cendre/observed.zst`) ne sont lisibles que par root ; le helper ne transmet à chacun que ses fichiers et ceux du système.
 
 Activer les services optionnels (sur Arch après installation du paquet) :
 
@@ -227,6 +234,7 @@ sudo systemctl restart cendre-helper.service
 - `crates/cendre-gui` : binaire GUI `cendre-gui`.
 - `packaging/arch/` : `PKGBUILD`, hook libalpm, unités systemd, D-Bus, Polkit, `.desktop`.
 - `scripts/bench.sh` : compare `./scripts/bench.sh /usr` avec `du -xs --block-size=1` (écart vérifié : `0.000 %`) et lance `hyperfine` vs `dua` / `gdu`.
+- [CHANGELOG.md](CHANGELOG.md) : historique des versions.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : spécifications internes détaillées, risques et parades.
 
 </details>

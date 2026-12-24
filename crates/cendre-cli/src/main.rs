@@ -9,10 +9,10 @@ use cendre_core::{
     NodeId, ScanOptions, ScannerBackend, export_ncdu_json, format_bar, format_bytes, format_rate,
     format_signed_bytes, scan, scan_open_deleted,
 };
-use cendre_helper::HelperClient;
+use cendre_helper::{HelperClient, load_observed_creators};
 use cendre_index::{
-    HistoryStore, IndexPaths, load_attribution_cache, load_observed_creators_for_uid,
-    load_pacman_db_smart, save_attribution_cache, save_pacman_cache, save_snapshot,
+    HistoryStore, IndexPaths, load_attribution_cache, load_pacman_db_smart, save_attribution_cache,
+    save_pacman_cache, save_snapshot,
 };
 use cendre_sources::{
     ActionLog, CleanupRequest, DetectorContext, LiveIoMonitor, PacmanDb, SystemCommandRunner,
@@ -178,10 +178,6 @@ enum Commands {
     },
 }
 
-fn current_uid() -> u32 {
-    unsafe { libc::getuid() }
-}
-
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -224,7 +220,7 @@ fn main() -> Result<()> {
                 let home = ctx.home.clone();
                 let xdg = XdgResolver::load(&home, &pacman);
                 let history = HistoryStore::open(&idx_paths.history_db_path)?;
-                let observed = load_observed_creators_for_uid(&idx_paths, current_uid());
+                let observed = load_observed_creators();
                 let report = attribute_tree(&mut tree, &pacman, &findings, &xdg, &observed);
                 save_snapshot(&tree, &idx_paths.snapshot_path_for(&tree.root_path))?;
                 save_attribution_cache(&report, &idx_paths.attribution_path_for(&tree.root_path))?;
@@ -332,7 +328,7 @@ fn main() -> Result<()> {
                 let findings = run_all_detectors(&ctx);
                 let home = ctx.home.clone();
                 let xdg = XdgResolver::load(&home, &pacman);
-                let observed = load_observed_creators_for_uid(&idx_paths, current_uid());
+                let observed = load_observed_creators();
                 attribute_tree(&mut tree, &pacman, &findings, &xdg, &observed)
             };
 
@@ -539,6 +535,12 @@ fn main() -> Result<()> {
                 format_bytes(res.bytes_freed),
                 res.message
             );
+            if let Some(warning) = &res.audit_warning {
+                eprintln!("ALERTE   : {warning}");
+            }
+            if !res.success {
+                std::process::exit(1);
+            }
         }
         Commands::Live { interval, count } => {
             let mut monitor = LiveIoMonitor::new();

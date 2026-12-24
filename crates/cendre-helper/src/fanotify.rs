@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use cendre_index::{
-    IndexPaths, ObservedCreator, load_observed_creators_file, save_observed_creators,
+    IndexPaths, ObservedCreator, UNKNOWN_UID, load_observed_creators_file, save_observed_creators,
 };
 use cendre_sources::PacmanDb;
 
@@ -394,6 +394,8 @@ fn resolve_dfid_name_path(
     Some(full.to_string_lossy().into_owned())
 }
 
+/// Identifie le processus auteur. Un processus déjà terminé donne `UNKNOWN_UID`, jamais root,
+/// pour ne pas exposer ses chemins aux autres utilisateurs.
 fn resolve_pid_owner_and_uid(pid: u32, pacman: &PacmanDb) -> (u32, String, String) {
     let uid = fs::read_to_string(format!("/proc/{pid}/status"))
         .ok()
@@ -403,7 +405,7 @@ fn resolve_pid_owner_and_uid(pid: u32, pacman: &PacmanDb) -> (u32, String, Strin
                 .and_then(|l| l.split_whitespace().nth(1))
                 .and_then(|v| v.parse::<u32>().ok())
         })
-        .unwrap_or(0);
+        .unwrap_or(UNKNOWN_UID);
     let comm = fs::read_to_string(format!("/proc/{pid}/comm"))
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| format!("pid:{pid}"));
@@ -538,5 +540,12 @@ mod tests {
             "curl".into()
         ));
         assert!(!map.contains_key("/tmp/a.iso"));
+    }
+
+    #[test]
+    fn exited_process_has_unknown_uid() {
+        let (uid, comm, _) = resolve_pid_owner_and_uid(u32::MAX, &PacmanDb::default());
+        assert_eq!(uid, UNKNOWN_UID);
+        assert_eq!(comm, format!("pid:{}", u32::MAX));
     }
 }
