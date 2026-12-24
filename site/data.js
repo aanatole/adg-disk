@@ -82,17 +82,20 @@ const CLEANUPS = [
 const NODES = {
   cli: { x: 60, y: 46, w: 190, label: "hdg-disk", sub: "ligne de commande", right: "Utilisateur", text: "Toutes les fonctions en terminal, avec une sortie JSON pour les scripts.", src: "hdg-disk-cli" },
   gui: { x: 470, y: 46, w: 190, label: "hdg-disk-gui", sub: "interface egui", right: "Utilisateur", text: "Les vues, la treemap et la confirmation des nettoyages. Aucune consommation de CPU au repos.", src: "hdg-disk-gui" },
-  core: { x: 40, y: 186, w: 190, label: "core", sub: "scanner et arbre", right: "Utilisateur", text: "Parcourt le disque en parallèle avec statx et range le résultat dans un arbre compact.", src: "hdg-disk-core" },
-  sources: { x: 265, y: 186, w: 190, label: "sources", sub: "attribution, nettoyage", right: "Utilisateur", text: "Lit la base pacman, lance les détecteurs, attribue les octets et prépare les nettoyages.", src: "hdg-disk-sources" },
-  index: { x: 490, y: 186, w: 190, label: "index", sub: "instantanés, historique", right: "Utilisateur", text: "Garde le dernier scan en zstd et l’historique dans redb, avec une rétention bornée.", src: "hdg-disk-index" },
-  helper: { x: 60, y: 368, w: 190, label: "hdg-disk-helper", sub: "service D-Bus", right: "Root, liste fermée d’actions", text: "Seul programme privilégié du projet. Il refuse tout chemin et toute commande libre.", src: "hdg-disk-helper" },
-  polkit: { x: 275, y: 368, w: 170, label: "Polkit", sub: "autorisation", right: "Service du système", text: "Demande le mot de passe administrateur avant une action privilégiée.", src: "paquet polkit" },
-  fanotify: { x: 470, y: 368, w: 190, label: "fanotify", sub: "observation, en option", right: "Root, désactivé par défaut", text: "Note quel programme crée quel fichier. Chaque utilisateur ne voit que les siens.", src: "hdg-disk-helper" },
+  core: { x: 34, y: 186, w: 155, label: "core", sub: "scanner et arbre", right: "Utilisateur", text: "Parcourt le disque en parallèle avec statx et range le résultat dans un arbre compact.", src: "hdg-disk-core" },
+  sources: { x: 200, y: 186, w: 155, label: "sources", sub: "attribution, nettoyage", right: "Utilisateur", text: "Lit la base pacman, lance les détecteurs, attribue les octets et prépare les nettoyages.", src: "hdg-disk-sources" },
+  index: { x: 366, y: 186, w: 155, label: "index", sub: "instantanés, historique", right: "Utilisateur", text: "Garde le dernier scan en zstd et l’historique dans redb, avec une rétention bornée.", src: "hdg-disk-index" },
+  volumes: { x: 532, y: 186, w: 155, label: "volumes", sub: "montage, santé", right: "Utilisateur", text: "Suit les disques en temps réel, demande les montages, déverrouillages et éjections, et lit la santé SMART.", src: "hdg-disk-volumes" },
+  fanotify: { x: 34, y: 368, w: 155, label: "fanotify", sub: "observation, en option", right: "Root, désactivé par défaut", text: "Note quel programme crée quel fichier. Chaque utilisateur ne voit que les siens.", src: "hdg-disk-helper" },
+  helper: { x: 200, y: 368, w: 155, label: "hdg-disk-helper", sub: "service D-Bus", right: "Root, liste fermée d’actions", text: "Seul programme privilégié du projet. Il refuse tout chemin et toute commande libre.", src: "hdg-disk-helper" },
+  polkit: { x: 366, y: 368, w: 155, label: "Polkit", sub: "autorisation", right: "Service du système", text: "Décide si l’utilisateur peut lancer une action privilégiée, au besoin avec un mot de passe.", src: "paquet polkit" },
+  udisks: { x: 532, y: 368, w: 155, label: "UDisks2", sub: "disques du système", right: "Root, service du système", text: "Monte, déverrouille et éjecte les volumes pour tous les bureaux Linux. hdg-disk n’ajoute donc aucun privilège.", src: "paquet udisks2" },
 };
 
 const LINKS = [
-  ["cli", "core"], ["cli", "sources"], ["cli", "index"], ["gui", "core"], ["gui", "sources"], ["gui", "index"],
-  ["cli", "helper"], ["gui", "helper"], ["helper", "polkit"], ["helper", "fanotify"],
+  ["cli", "core"], ["cli", "sources"], ["cli", "index"], ["cli", "volumes"],
+  ["gui", "core"], ["gui", "sources"], ["gui", "index"], ["gui", "volumes"],
+  ["cli", "helper"], ["gui", "helper"], ["fanotify", "helper"], ["helper", "polkit"], ["polkit", "udisks"], ["volumes", "udisks"],
 ];
 
 const COMMANDS = [
@@ -105,6 +108,11 @@ const COMMANDS = [
   ["hdg-disk growth /", "Voir ce qui a grossi depuis le scan précédent"],
   ["hdg-disk open-deleted", "Fichiers supprimés mais encore ouverts"],
   ["hdg-disk live --interval 2", "Suivre les écritures en direct"],
+  ["hdg-disk volumes", "Lister les disques et leurs volumes"],
+  ["hdg-disk mount PHOTOS", "Monter un volume par son nom"],
+  ["hdg-disk unlock /dev/sdb2", "Déverrouiller un volume chiffré et le monter"],
+  ["hdg-disk eject /dev/sdb", "Retirer un disque USB sans risque"],
+  ["hdg-disk health --refresh", "Relire la santé SMART des disques"],
   ["hdg-disk clean --list", "Lister les nettoyages possibles"],
   ["hdg-disk clean journal_vacuum", "Simuler le nettoyage du journal systemd"],
   ["hdg-disk clean paccache_keep2 --keep 3 --execute", "Nettoyer le cache pacman en gardant 3 versions"],

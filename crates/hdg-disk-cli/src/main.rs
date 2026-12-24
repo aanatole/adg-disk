@@ -1,6 +1,9 @@
 //! Interface en ligne de commande `hdg-disk`.
 
+mod volumes;
+
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -24,8 +27,8 @@ use hdg_disk_sources::{
 #[command(
     name = "hdg-disk",
     version,
-    about = "Analyseur de stockage natif pour Arch Linux avec attribution par programme",
-    after_help = "Codes de sortie : 0 succès, 1 erreur ou nettoyage en échec, 2 arguments invalides."
+    about = "Gestionnaire de stockage pour Arch Linux : analyse, nettoyage, volumes et santé des disques",
+    after_help = "Codes de sortie : 0 succès, 1 erreur, nettoyage en échec ou disque défaillant, 2 arguments invalides."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -176,6 +179,63 @@ enum Commands {
         permanent: bool,
     },
 
+    /// Liste les disques et leurs volumes
+    Volumes {
+        /// Sortie JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Monte un volume
+    Mount {
+        /// Périphérique, étiquette ou UUID
+        volume: String,
+
+        /// Monte en lecture seule
+        #[arg(long)]
+        read_only: bool,
+    },
+
+    /// Démonte un volume
+    Unmount {
+        /// Périphérique, étiquette, UUID ou point de montage
+        volume: String,
+    },
+
+    /// Déverrouille un volume chiffré et monte son contenu
+    ///
+    /// La phrase secrète est demandée au clavier, ou lue sur l'entrée standard si elle est redirigée.
+    Unlock {
+        /// Périphérique ou UUID du volume chiffré
+        volume: String,
+    },
+
+    /// Démonte et verrouille un volume chiffré
+    Lock {
+        /// Périphérique ou UUID du volume chiffré
+        volume: String,
+    },
+
+    /// Libère tous les volumes d'un disque amovible, puis l'éteint
+    Eject {
+        /// Disque, ou l'un de ses volumes
+        drive: String,
+    },
+
+    /// Affiche la santé SMART des disques
+    Health {
+        /// Disque, ou l'un de ses volumes (tous par défaut)
+        drive: Option<String>,
+
+        /// Relit les données du disque, quitte à le réveiller
+        #[arg(long)]
+        refresh: bool,
+
+        /// Sortie JSON
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Affiche les débits d'écriture en direct (cgroups v2, /proc/<pid>/io, fanotify)
     Live {
         /// Intervalle en secondes entre les relevés
@@ -220,7 +280,17 @@ fn restore_default_sigpipe() {
     }
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Erreur : {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
     restore_default_sigpipe();
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -605,6 +675,17 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
         }
+        Commands::Volumes { json } => volumes::list(json)?,
+        Commands::Mount { volume, read_only } => volumes::mount(&volume, read_only)?,
+        Commands::Unmount { volume } => volumes::unmount(&volume)?,
+        Commands::Unlock { volume } => volumes::unlock(&volume)?,
+        Commands::Lock { volume } => volumes::lock(&volume)?,
+        Commands::Eject { drive } => volumes::eject(&drive)?,
+        Commands::Health {
+            drive,
+            refresh,
+            json,
+        } => volumes::health(drive.as_deref(), refresh, json)?,
         Commands::Live { interval, count } => {
             let mut monitor = LiveIoMonitor::new();
             let _ = monitor.sample();

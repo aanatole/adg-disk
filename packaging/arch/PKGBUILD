@@ -1,12 +1,12 @@
 # Maintainer: hdg-zero
 pkgname=hdg-disk
-pkgver=0.3.1
+pkgver=0.4.0
 pkgrel=1
-pkgdesc="Analyseur de stockage natif pour Arch Linux avec attribution par programme et nettoyage sûr"
+pkgdesc="Gestionnaire de stockage pour Arch Linux : analyse, nettoyage, volumes et santé des disques"
 arch=('x86_64')
 url="https://github.com/hdg-zero/hdg-disk"
 license=('MIT' 'Apache-2.0')
-depends=('polkit' 'dbus' 'systemd' 'pacman-contrib')
+depends=('polkit' 'dbus' 'systemd' 'pacman-contrib' 'udisks2')
 makedepends=('cargo')
 options=('!debug' '!lto')
 optdepends=(

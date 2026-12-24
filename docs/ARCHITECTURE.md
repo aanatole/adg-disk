@@ -1,6 +1,6 @@
 # Architecture de hdg-disk
 
-**hdg-disk** est un analyseur de stockage natif en Rust conçu pour Arch Linux, qui combine un parcours disque parallèle (`getdents64` + `statx`), une attribution par programme en 5 couches, un index persistant (`zstd` + `redb`), une interface `egui`/`eframe` réactive et un helper privilégié isolé via D-Bus et Polkit.
+**hdg-disk** est un gestionnaire de stockage natif en Rust conçu pour Arch Linux, qui combine un parcours disque parallèle (`getdents64` + `statx`), une attribution par programme en 5 couches, un index persistant (`zstd` + `redb`), la gestion des volumes par UDisks2, une interface `egui`/`eframe` réactive et un helper privilégié isolé via D-Bus et Polkit.
 
 ## Vue d'ensemble et frontière de privilèges
 
@@ -12,12 +12,19 @@ flowchart LR
         CORE["hdg-disk-core (scanner statx, arbre arène)"]
         SRC["hdg-disk-sources (pacman, 15 détecteurs, 5 couches, cleanup)"]
         IDX["hdg-disk-index (snapshots zstd, historique redb)"]
+        VOL["hdg-disk-volumes (client UDisks2)"]
         CLI --> CORE
         CLI --> SRC
         CLI --> IDX
+        CLI --> VOL
         GUI --> CORE
         GUI --> SRC
         GUI --> IDX
+        GUI --> VOL
+    end
+
+    subgraph System["Service du système (root)"]
+        UDISKS["UDisks2"]
     end
 
     subgraph Root["Helper privilégié restreint"]
@@ -28,12 +35,15 @@ flowchart LR
         HELPER --> FAN
     end
 
+    VOL -- "D-Bus org.freedesktop.UDisks2" --> UDISKS
+    UDISKS --> POLKIT
+
     CLI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
     GUI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
     HELPER -- "Créateurs observés, filtrés par UID" --> CLI & GUI
 ```
 
-Seul `hdg-disk-helper` tourne avec privilèges root (activable à la demande via D-Bus). L'interface graphique et l'analyseur restent entièrement dans l'espace utilisateur.
+Dans ce projet, seul `hdg-disk-helper` tourne avec privilèges root (activable à la demande via D-Bus). L'interface graphique et l'analyseur restent entièrement dans l'espace utilisateur.
 
 ## Découpage en crates
 
@@ -42,9 +52,10 @@ Seul `hdg-disk-helper` tourne avec privilèges root (activable à la demande via
 | `hdg-disk-core` | Scanner `statx` + `getdents64` (`crossbeam-deque`), repli `jwalk`, `io_uring` optionnel, arbre compact, `mountinfo`, diff, export `ncdu`, `/proc/*/fd` | Utilisateur |
 | `hdg-disk-sources` | Base locale pacman (`/var/lib/pacman/local`), 15 détecteurs Arch + `open_deleted`, marqueurs de projet, résolution XDG, attribution 5 couches, `cgroups v2` / `/proc/<pid>/io`, catalogue de nettoyage sûr | Utilisateur |
 | `hdg-disk-index` | Instantanés `postcard` + `zstd` (< 300 ms au démarrage), base transactionnelle `redb` (historique scans, répertoires, propriétaires) | Utilisateur |
+| `hdg-disk-volumes` | Client UDisks2 : disques, volumes, montage, LUKS, éjection, santé SMART et NVMe, surveillance par signaux | Utilisateur |
 | `hdg-disk-helper` | Service D-Bus `zbus` (`io.github.hdg_zero.Disk`) protégé par Polkit avec liste blanche fermée d'actions + démon `fanotify` optionnel | Root restreint |
-| `hdg-disk-cli` | Binaire `hdg-disk` (`scan`, `sources`, `programs`, `growth`, `live`, `clean`, `open-deleted`, `refresh-pacman-index`) | Utilisateur |
-| `hdg-disk-gui` | Binaire `hdg-disk-gui` (`egui`/`eframe`, 0 % CPU au repos, 5 vues + treemap squarified + modale de confirmation + journal) | Utilisateur |
+| `hdg-disk-cli` | Binaire `hdg-disk` (`scan`, `sources`, `programs`, `growth`, `live`, `clean`, `open-deleted`, `volumes`, `mount`, `unmount`, `unlock`, `lock`, `eject`, `health`, `refresh-pacman-index`) | Utilisateur |
+| `hdg-disk-gui` | Binaire `hdg-disk-gui` (`egui`/`eframe`, 0 % CPU au repos, 6 vues + treemap squarified + modale de confirmation + journal) | Utilisateur |
 
 ## Modèle mémoire de l'arbre (`ScanTree`)
 
@@ -89,6 +100,24 @@ Le module `hdg-disk-sources::cleanup` est découpé par responsabilité :
 - Orphelins calculés comme `pacman -Qdtq` : installés comme dépendance et requis par aucun paquet, `optdepends` et `provides` compris.
 - Le thème de la GUI (`theme.rs`) reprend les couleurs « Verre noir » de hdg-hyprland dans leur variante opaque ; `fonts.rs` charge Inter et JetBrains Mono depuis `/usr/share/fonts`, avec repli sur les polices d'egui. Le logo est dessiné deux fois à l'identique : `draw_logo` et `packaging/arch/hdg-disk.svg`.
 - Dans la GUI, les marques de l'arborescence sont des chemins (`marks.rs`), car un `NodeId` ne vaut que pour un scan. `cleanup_modal.rs` simule, confirme et exécute un lot de demandes, et garde affichées celles qui ont échoué.
+
+## Volumes et santé (`hdg-disk-volumes`)
+
+UDisks2 est retenu plutôt que `mount`, `cryptsetup` et `smartctl` dans le helper : il gère déjà les droits par Polkit et les points de montage, et le helper garde sa liste fermée d'actions.
+
+| Fichier | Rôle |
+| --- | --- |
+| `model.rs` | État typé du stockage, construit en une fois depuis `GetManagedObjects`. Ni D-Bus ni affichage |
+| `client.rs` | Opérations, traduction des erreurs et surveillance |
+| `props.rs` | Lecture tolérante des propriétés : une propriété absente vaut « inconnu » |
+| `busy.rs` | Programmes qui retiennent un volume, d'après `/proc` |
+
+- `watch` attend les signaux du service et relit l'état 200 ms après le dernier, 1 s au plus après le premier. Il n'y a aucune interrogation périodique.
+- `is_critical` protège les volumes du système. L'interface masque l'action, et le client la refuse aussi.
+- Le démontage n'est jamais forcé. L'éjection démonte et verrouille chaque volume, puis éteint le disque ; elle s'arrête au premier échec.
+- La phrase secrète est gardée dans `Zeroizing`. La GUI efface aussi l'historique d'annulation du champ de saisie. Les copies faites par la bibliothèque D-Bus et par UDisks2 échappent à ce contrôle.
+- La santé affichée est la dernière connue d'UDisks2. Une nouvelle lecture peut réveiller le disque : elle n'est faite que sur demande.
+- Les tests parlent en D-Bus réel à un faux service (`tests/support`), et `scripts/demo-volumes.sh` le met à disposition de la CLI et de la GUI. L'accord de Polkit et les vrais disques ne sont pas couverts.
 
 ## Mesure des gains
 

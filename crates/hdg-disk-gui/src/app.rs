@@ -30,6 +30,7 @@ use crate::views::live::{LiveViewState, draw_live_view};
 use crate::views::programs::{ProgramsViewState, draw_programs_view};
 use crate::views::sources::{SourcesViewState, draw_sources_view};
 use crate::views::tree::{TreeViewState, draw_tree_view};
+use crate::views::volumes::{VolumesViewState, draw_volumes_view};
 use crate::widgets::{
     card_frame, copy_button, danger_icon_button, pill_badge, primary_icon_button, secondary_button,
     sidebar_nav_item, status_dot, subtle_card_frame,
@@ -42,6 +43,7 @@ pub enum ActiveTab {
     Tree,
     Growth,
     Live,
+    Volumes,
 }
 
 struct ScanCompleted {
@@ -66,6 +68,8 @@ pub struct DiskApp {
     last_error: Option<String>,
     last_cleanup_notice: Option<(String, Option<u64>)>,
     scan_handle: Option<ScanHandle>,
+    /// Un autre dossier a été demandé pendant un scan : il est lancé à la fin de celui-ci.
+    scan_queued: bool,
     index_paths: IndexPaths,
     helper_available: bool,
     helper_probe_rx: Option<mpsc::Receiver<bool>>,
@@ -77,6 +81,7 @@ pub struct DiskApp {
     tree_state: TreeViewState,
     growth_state: GrowthViewState,
     live_state: LiveViewState,
+    volumes_state: VolumesViewState,
 }
 
 impl DiskApp {
@@ -104,6 +109,7 @@ impl DiskApp {
             last_error: None,
             last_cleanup_notice: None,
             scan_handle: None,
+            scan_queued: false,
             index_paths,
             helper_available: false,
             helper_probe_rx: Some(helper_rx),
@@ -115,6 +121,7 @@ impl DiskApp {
             tree_state: TreeViewState::default(),
             growth_state: GrowthViewState::default(),
             live_state: LiveViewState::default(),
+            volumes_state: VolumesViewState::default(),
         };
 
         app.try_load_cached(&default_root);
@@ -347,6 +354,9 @@ impl DiskApp {
                 }
             }
             self.scan_handle = None;
+            if std::mem::take(&mut self.scan_queued) {
+                self.start_scan();
+            }
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(Duration::from_millis(80));
@@ -453,6 +463,25 @@ impl DiskApp {
                 .clicked()
                 {
                     self.active_tab = ActiveTab::Live;
+                }
+
+                ui.add_space(14.0);
+                ui.label(RichText::new("DISQUES").small().strong().color(TEXT_MUTED));
+                ui.add_space(4.0);
+                let volumes_badge = self
+                    .volumes_state
+                    .drive_count()
+                    .map(|count| count.to_string());
+                if sidebar_nav_item(
+                    ui,
+                    Icon::Drive,
+                    "Volumes",
+                    self.active_tab == ActiveTab::Volumes,
+                    volumes_badge.as_deref(),
+                )
+                .clicked()
+                {
+                    self.active_tab = ActiveTab::Volumes;
                 }
 
                 // Pied de barre latérale
@@ -714,6 +743,7 @@ impl eframe::App for DiskApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_scan(&ctx);
+        self.volumes_state.poll();
         if self.active_tab == ActiveTab::Live {
             ctx.request_repaint_after(Duration::from_millis(1500));
         }
@@ -831,6 +861,18 @@ impl eframe::App for DiskApp {
                         }
                     }
                     ActiveTab::Live => draw_live_view(ui, &mut self.live_state),
+                    ActiveTab::Volumes => {
+                        if let Some(path) = draw_volumes_view(ui, &mut self.volumes_state) {
+                            self.root_input = path.to_string_lossy().into_owned();
+                            self.active_tab = ActiveTab::Tree;
+                            if let Some(handle) = &self.scan_handle {
+                                handle.progress.cancel();
+                                self.scan_queued = true;
+                            } else {
+                                self.start_scan();
+                            }
+                        }
+                    }
                 }
             });
     }

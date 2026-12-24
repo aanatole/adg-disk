@@ -13,7 +13,7 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "hdg-disk-gui {} — Interface graphique egui pour hdg-disk\n\nUsage: hdg-disk-gui [CHEMIN]\n\nOptions:\n  -h, --help     Affiche cette aide\n  -V, --version  Affiche la version",
+            "hdg-disk-gui {} — Interface graphique de hdg-disk\n\nUsage: hdg-disk-gui [CHEMIN]\n\nOptions:\n  -h, --help     Affiche cette aide\n  -V, --version  Affiche la version",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -33,7 +33,7 @@ fn main() -> eframe::Result<()> {
     let initial_path = args.get(1).map(std::path::PathBuf::from);
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("hdg-disk — Analyseur de stockage Arch Linux")
+            .with_title("hdg-disk")
             .with_app_id("hdg-disk")
             .with_inner_size([1400.0, 860.0])
             .with_min_inner_size([1020.0, 640.0]),
