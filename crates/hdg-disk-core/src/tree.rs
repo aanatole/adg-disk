@@ -115,7 +115,7 @@ impl ScanTree {
     pub fn new(root_path: PathBuf) -> Self {
         Self {
             root_path,
-            scanned_at: chrono::Utc::now().timestamp(),
+            scanned_at: jiff::Timestamp::now().as_second(),
             scan_duration_ms: 0,
             nodes: Vec::with_capacity(1024),
             names: Vec::with_capacity(16 * 1024),

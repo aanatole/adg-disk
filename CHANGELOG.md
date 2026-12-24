@@ -2,6 +2,25 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.3.1] - 2026-12-24
+
+### Ajouté
+
+- Site de documentation interactif (`site/`), publié sur GitHub Pages : treemap, attribution d'un chemin, étapes d'un nettoyage, architecture et recherche de commandes.
+- Audit des dépendances par `cargo-deny` : vulnérabilités, licences et provenance, à chaque changement et chaque semaine.
+- Attestation de provenance des fichiers publiés (`gh attestation verify`).
+
+### Modifié
+
+- CI : les paquets ne sont plus construits à chaque fusion, seulement à la release ou quand l'empaquetage change. Une exécution dépassée est annulée, la documentation seule n'en lance aucune.
+- Release : une seule compilation, dont sont tirés le paquet Arch et l'archive portable. Le tag doit correspondre à `Cargo.toml`, au `PKGBUILD` et à ce journal, d'où viennent les notes de version.
+- L'archive portable est liée aux bibliothèques d'Arch.
+- `jiff` remplace `chrono`, qui n'est plus maintenu (RUSTSEC-2026-0543).
+
+### Corrigé
+
+- L'onglet Croissance affiche les dates des scans à l'heure locale.
+
 ## [0.3.0] - 2026-12-24
 
 ### Modifié
@@ -69,6 +88,7 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon 
 
 Voir les [versions publiées](https://github.com/hdg-zero/hdg-disk/releases).
 
+[0.3.1]: https://github.com/hdg-zero/hdg-disk/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hdg-zero/hdg-disk/compare/ab1fc84...v0.3.0
 [0.2.0]: https://github.com/hdg-zero/hdg-disk/compare/v0.1.7...ab1fc84
 [0.1.7]: https://github.com/hdg-zero/hdg-disk/compare/v0.1.6...v0.1.7

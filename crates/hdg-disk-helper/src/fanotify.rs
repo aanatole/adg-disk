@@ -220,7 +220,7 @@ impl FanotifyWatcher {
                     guard.overflow_count += 1;
                     guard.push(FanotifyEventDto {
                         seq: 0,
-                        timestamp: chrono::Utc::now().timestamp(),
+                        timestamp: jiff::Timestamp::now().as_second(),
                         uid: 0,
                         pid: 0,
                         comm: "kernel".into(),
@@ -258,7 +258,7 @@ impl FanotifyWatcher {
                 let mut guard = self.event_log.lock().expect("fanotify log");
                 guard.push(FanotifyEventDto {
                     seq: 0,
-                    timestamp: chrono::Utc::now().timestamp(),
+                    timestamp: jiff::Timestamp::now().as_second(),
                     uid,
                     pid,
                     comm,

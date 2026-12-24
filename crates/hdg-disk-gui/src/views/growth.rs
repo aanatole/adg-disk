@@ -209,9 +209,14 @@ pub fn draw_growth_view(ui: &mut egui::Ui, state: &mut GrowthViewState) -> Optio
 }
 
 fn scan_label(s: &ScanRecord) -> String {
-    let dt = chrono::DateTime::from_timestamp(s.timestamp, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_else(|| s.timestamp.to_string());
+    let dt = jiff::Timestamp::from_second(s.timestamp).map_or_else(
+        |_| s.timestamp.to_string(),
+        |t| {
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    );
     format!(
         "#{} ({dt}) — {}",
         s.scan_id,

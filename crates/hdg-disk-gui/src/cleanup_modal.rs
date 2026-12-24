@@ -512,7 +512,7 @@ fn execute_as_root(req: &CleanupRequest) -> Result<ExecutionResult, String> {
     }?;
     // Le helper tient son propre journal ; cette copie alimente l'historique de l'utilisateur.
     let logged = ActionLog::default_user().append(&ActionLogEntry {
-        timestamp: chrono::Utc::now().to_rfc3339(),
+        timestamp: jiff::Timestamp::now().to_string(),
         action_id: result.action_id.clone(),
         command: result.exact_command.clone(),
         dry_run: false,

@@ -2,104 +2,57 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Nom du tag de release (ex: v0.1.0)'
-        required: true
-        default: 'v0.1.0'
+    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
-env:
-  CARGO_TERM_COLOR: always
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build-tarball:
-    name: Build archive portable x86_64
+  verify:
+    name: Vérifier le tag
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Installer la chaîne Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Comparer le tag aux versions du dépôt
+        run: scripts/check-version.sh "$GITHUB_REF_NAME"
 
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Compiler et packager l'archive portable
-        run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
-          cargo test --workspace --locked
-          cargo build --release --locked --workspace
-          mkdir -p "dist/hdg-disk-${TAG}-x86_64-linux/bin" "dist/hdg-disk-${TAG}-x86_64-linux/packaging"
-          cp target/release/hdg-disk target/release/hdg-disk-gui target/release/hdg-disk-helper "dist/hdg-disk-${TAG}-x86_64-linux/bin/"
-          strip "dist/hdg-disk-${TAG}-x86_64-linux/bin/"*
-          cp -r packaging/arch "dist/hdg-disk-${TAG}-x86_64-linux/packaging/"
-          cp scripts/install.sh "dist/hdg-disk-${TAG}-x86_64-linux/install.sh"
-          chmod +x "dist/hdg-disk-${TAG}-x86_64-linux/install.sh"
-          cp README.md "dist/hdg-disk-${TAG}-x86_64-linux/"
-          tar -C dist -czf "dist/hdg-disk-${TAG}-x86_64-linux.tar.gz" "hdg-disk-${TAG}-x86_64-linux"
-          rm -rf "dist/hdg-disk-${TAG}-x86_64-linux"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-tarball
-          path: dist/hdg-disk-*-x86_64-linux.tar.gz
-
-  build-arch:
-    name: Build paquet Arch Linux (.pkg.tar.zst)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Construire le paquet Arch via makepkg
-        run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
-          PKGVER="${TAG#v}"
-          mkdir -p dist build_ctx
-          git archive --format=tar.gz --prefix="hdg-disk-${PKGVER}/" HEAD -o "build_ctx/hdg-disk-${PKGVER}.tar.gz"
-          cp packaging/arch/PKGBUILD build_ctx/PKGBUILD
-          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" build_ctx/PKGBUILD
-          docker run --rm \
-            -v "$PWD/build_ctx:/build" \
-            -v "$PWD/dist:/out" \
-            archlinux:base-devel \
-            bash -euo pipefail -c '
-              pacman -Syu --noconfirm rust git polkit dbus systemd pacman-contrib
-              useradd -m builder
-              chown -R builder:builder /build
-              su - builder -c "cd /build && makepkg --noconfirm"
-              cp /build/hdg-disk-*.pkg.tar.zst /out/
-            '
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-arch
-          path: dist/hdg-disk-*.pkg.tar.zst
+  package:
+    needs: verify
+    uses: ./.github/workflows/package.yml
 
   publish:
-    name: Publier la GitHub Release
-    needs: [build-tarball, build-arch]
+    name: Publier la release GitHub
+    needs: package
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Générer les empreintes SHA256
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hdg-disk-paquets
+          path: dist
+
+      - name: Générer les empreintes SHA-256
+        run: cd dist && sha256sum -- * > SHA256SUMS.txt
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/hdg-disk-*
+
+      - name: Créer la release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd artifacts
-          sha256sum hdg-disk-* > SHA256SUMS.txt
-
-      - name: Créer la GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          files: |
-            artifacts/hdg-disk-*
-            artifacts/SHA256SUMS.txt
+          scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*

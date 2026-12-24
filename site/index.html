@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hdg-disk, documentation interactive</title>
+<meta name="description" content="Gestionnaire de stockage pour Arch Linux : architecture, attribution, nettoyage et commandes, à explorer.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="data.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#haut"><img src="logo.svg" alt="" width="28" height="28"> hdg-disk</a>
+  <nav aria-label="Sections">
+    <a href="#treemap">Treemap</a>
+    <a href="#attribution">Attribution</a>
+    <a href="#nettoyage">Nettoyage</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#commandes">Commandes</a>
+    <a href="https://github.com/hdg-zero/hdg-disk">GitHub</a>
+  </nav>
+</header>
+
+<main id="haut">
+  <section class="hero">
+    <h1>Savoir ce qui remplit le disque, et à quel programme cela appartient</h1>
+    <p>hdg-disk analyse le stockage d’un poste Arch Linux, rattache chaque octet à un programme et nettoie après simulation. Les schémas de cette page se manipulent.</p>
+    <div class="install">
+      <code id="install-cmd">sudo pacman -U hdg-disk-*-x86_64.pkg.tar.zst</code>
+      <button type="button" data-copy="install-cmd">Copier</button>
+      <a class="button" href="https://github.com/hdg-zero/hdg-disk/releases/latest">Télécharger le paquet</a>
+    </div>
+    <noscript><p class="note">Les schémas interactifs demandent JavaScript. Le même contenu existe en texte dans <a href="https://github.com/hdg-zero/hdg-disk/blob/main/docs/ARCHITECTURE.md">ARCHITECTURE.md</a>.</p></noscript>
+  </section>
+
+  <section id="treemap">
+    <h2>Explorer un disque</h2>
+    <p>Chaque surface est proportionnelle à l’espace alloué. Cliquez sur un dossier pour y entrer, sur le chemin pour remonter. Les données sont un exemple.</p>
+    <div class="toolbar">
+      <div class="crumbs" id="tm-crumbs" aria-label="Chemin"></div>
+      <div class="segmented" role="group" aria-label="Couleur">
+        <button type="button" data-tm-color="folder" aria-pressed="true">Par dossier</button>
+        <button type="button" data-tm-color="owner" aria-pressed="false">Par programme</button>
+      </div>
+    </div>
+    <div class="treemap" id="tm" role="group" aria-label="Treemap de démonstration"></div>
+    <p class="status" id="tm-status" aria-live="polite"></p>
+  </section>
+
+  <section id="attribution">
+    <h2>À qui appartient ce fichier ?</h2>
+    <p>Cinq couches sont consultées de la plus fiable à la moins fiable. La première qui reconnaît le chemin l’emporte. Choisissez un chemin.</p>
+    <div class="chips" id="at-paths" role="group" aria-label="Chemins d’exemple"></div>
+    <ol class="layers" id="at-layers"></ol>
+    <p class="status" id="at-status" aria-live="polite"></p>
+  </section>
+
+  <section id="nettoyage">
+    <h2>Suivre un nettoyage</h2>
+    <p>Rien n’est supprimé avant une simulation affichée et une confirmation. Choisissez un cas, puis avancez étape par étape.</p>
+    <div class="chips" id="cl-cases" role="group" aria-label="Cas"></div>
+    <ol class="steps" id="cl-steps"></ol>
+    <div class="split">
+      <div class="panel" aria-live="polite"><h3 id="cl-title"></h3><p id="cl-text"></p></div>
+      <pre class="terminal" id="cl-term" tabindex="0" aria-label="Terminal"></pre>
+    </div>
+    <div class="pager">
+      <button type="button" id="cl-prev">Précédent</button>
+      <button type="button" id="cl-next" class="primary">Suivant</button>
+    </div>
+  </section>
+
+  <section id="architecture">
+    <h2>Comprendre l’architecture</h2>
+    <p>Cliquez sur un composant pour voir son rôle, ses droits et ses échanges. Seule la zone encadrée du bas s’exécute avec des privilèges.</p>
+    <div class="split arch">
+      <div class="scroll"><svg id="ar" viewBox="0 0 720 470" role="group" aria-label="Schéma des composants"></svg></div>
+      <div class="panel" id="ar-panel" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section id="commandes">
+    <h2>Trouver une commande</h2>
+    <label class="search">Filtrer <input id="cm-filter" type="search" placeholder="corbeille, json, journal" autocomplete="off"></label>
+    <ul class="commands" id="cm-list"></ul>
+    <p class="status" id="cm-status" aria-live="polite"></p>
+  </section>
+</main>
+
+<footer>
+  <p>Sources et historique : <a href="https://github.com/hdg-zero/hdg-disk">dépôt</a>, <a href="https://github.com/hdg-zero/hdg-disk/blob/main/CHANGELOG.md">journal des versions</a>, <a href="https://github.com/hdg-zero/hdg-disk/blob/main/docs/ARCHITECTURE.md">architecture détaillée</a>.</p>
+</footer>
+</body>
+</html>

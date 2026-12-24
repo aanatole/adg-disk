@@ -13,7 +13,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2024-8297a6?style=flat-square&labelColor=000000&logo=rust&logoColor=white)
 ![Licence](https://img.shields.io/badge/Licence-MIT%20%2F%20Apache--2.0-8297a6?style=flat-square&labelColor=000000)
 
-[Télécharger](#-téléchargement--installation) · [Vue d'ensemble](#-pourquoi-hdg-disk-) · [Attribution](#-attribution-en-5-couches) · [CLI](#-utilisation-cli) · [GUI](#-interface-graphique-hdg-disk-gui) · [Sécurité](#-nettoyage-sûr--services)
+**[Documentation interactive](https://hdg-zero.github.io/hdg-disk/)** · [Télécharger](#-téléchargement--installation) · [Vue d'ensemble](#-pourquoi-hdg-disk-) · [Attribution](#-attribution-en-5-couches) · [CLI](#-utilisation-cli) · [GUI](#-interface-graphique-hdg-disk-gui) · [Sécurité](#-nettoyage-sûr--services)
 
 <img src="docs/images/arborescence.png" alt="Onglet Arborescence : contenu de /usr et treemap synchronisée" width="900" />
 
@@ -49,11 +49,11 @@ Alloué       Catégorie      Source                             Action
 
 ## 📦 Téléchargement & Installation
 
-Deux paquets prêts à l'emploi sont compilés automatiquement par la CI à chaque push sur `main` ([Actions](https://github.com/hdg-zero/hdg-disk/actions)) et à chaque version taguée ([Releases](https://github.com/hdg-zero/hdg-disk/releases)).
+Chaque version publiée ([Releases](https://github.com/hdg-zero/hdg-disk/releases)) contient un paquet Arch et une archive portable issus de la même compilation, avec empreintes SHA-256 et attestation de provenance : `gh attestation verify <fichier> --repo hdg-zero/hdg-disk`.
 
 ### 1. Paquet natif Arch Linux (`.pkg.tar.zst`) — *Recommandé*
 
-Téléchargez `hdg-disk-*-x86_64.pkg.tar.zst` depuis la dernière [Release](https://github.com/hdg-zero/hdg-disk/releases) (ou l'artefact `hdg-disk-archlinux-pkg` d'un run [CI](https://github.com/hdg-zero/hdg-disk/actions/workflows/ci.yml)) :
+Téléchargez `hdg-disk-*-x86_64.pkg.tar.zst` depuis la dernière [Release](https://github.com/hdg-zero/hdg-disk/releases) :
 
 ```bash
 sudo pacman -U hdg-disk-*-x86_64.pkg.tar.zst
@@ -65,7 +65,9 @@ Le paquet installe automatiquement :
 - L'unité systemd unique `hdg-disk-helper.service` et `/etc/hdg-disk/helper.conf` (fanotify désactivé par défaut)
 - Le hook libalpm `90-hdg-disk-pacman.hook` qui rafraîchit `/var/lib/hdg-disk/pacman-db.zst` après chaque transaction `pacman`
 
-### 2. Archive portable Linux x86_64 (`.tar.gz`)
+### 2. Archive portable (`.tar.gz`)
+
+Pour une installation sans `pacman`, sur Arch ou une distribution aux bibliothèques aussi récentes.
 
 Téléchargez `hdg-disk-*-x86_64-linux.tar.gz`, extrayez et lancez le script d'installation inclus :
 
@@ -241,6 +243,8 @@ sudo systemctl restart hdg-disk-helper.service
 - `crates/hdg-disk-gui` : binaire GUI `hdg-disk-gui`.
 - `packaging/arch/` : `PKGBUILD`, hook libalpm, unités systemd, D-Bus, Polkit, `.desktop`.
 - `scripts/bench.sh` : compare `./scripts/bench.sh /usr` avec `du -xs --block-size=1` (écart vérifié : `0.000 %`) et lance `hyperfine` vs `dua` / `gdu`.
+- `scripts/package.sh` : construit le paquet Arch et l'archive portable, comme la release.
+- `site/` : documentation interactive publiée sur GitHub Pages.
 - [CHANGELOG.md](CHANGELOG.md) : historique des versions.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : spécifications internes détaillées, risques et parades.
 

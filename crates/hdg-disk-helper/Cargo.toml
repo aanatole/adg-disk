@@ -3,6 +3,8 @@ name = "hdg-disk-helper"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+publish = false
 description = "Service D-Bus privilégié (zbus + Polkit) et démon fanotify optionnel pour hdg-disk"
 
 [[bin]]
@@ -14,7 +16,7 @@ anyhow.workspace = true
 hdg-disk-core = { path = "../hdg-disk-core" }
 hdg-disk-index = { path = "../hdg-disk-index" }
 hdg-disk-sources = { path = "../hdg-disk-sources" }
-chrono.workspace = true
+jiff.workspace = true
 clap = { workspace = true, features = ["env"] }
 libc.workspace = true
 serde.workspace = true

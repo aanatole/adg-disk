@@ -10,13 +10,14 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+rust-version = "1.95"
 
 [workspace.dependencies]
 anyhow = "1.0"
-chrono = { version = "0.4", features = ["serde"] }
+jiff = "1.1"
 clap = { version = "4.6", features = ["derive"] }
 crossbeam-deque = "0.8"
 eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }

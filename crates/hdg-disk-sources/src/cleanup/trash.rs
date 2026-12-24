@@ -204,7 +204,7 @@ impl TrashDir {
         let content = format!(
             "[Trash Info]\nPath={}\nDeletionDate={}\n",
             percent_encode(recorded_path),
-            chrono::Local::now().format("%Y-%m-%dT%H:%M:%S")
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S")
         );
 
         let mut counter = 0u32;
