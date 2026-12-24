@@ -1,120 +1,112 @@
-// Contenu de la documentation interactive. À mettre à jour avec le code qu'il décrit.
+// Contenu de la documentation interactive macOS. À mettre à jour avec le code qu'il décrit.
 "use strict";
 
 const G = 1024 ** 3, M = 1024 ** 2;
 
 const DISK = {
   name: "/", children: [
-    { name: "home", children: [
-      { name: "Projets", children: [
+    { name: "Users/alice", children: [
+      { name: "Developer", children: [
         { name: "moteur/target", size: 14.2 * G, owner: "cargo" },
-        { name: "site/node_modules", size: 2.6 * G, owner: "npm" },
-        { name: "moteur/src", size: 420 * M, owner: "moteur" },
+        { name: "app/node_modules", size: 2.6 * G, owner: "npm" },
+        { name: "ios/.build", size: 1.8 * G, owner: "swift" },
       ] },
-      { name: ".cache", children: [
-        { name: "yay", size: 6.1 * G, owner: "yay" },
-        { name: "mozilla", size: 1.9 * G, owner: "firefox" },
-        { name: "pip", size: 1.1 * G, owner: "python" },
+      { name: "Library", children: [
+        { name: "Developer/Xcode/DerivedData", size: 18.4 * G, owner: "Xcode" },
+        { name: "Caches/Homebrew", size: 4.1 * G, owner: "Homebrew" },
+        { name: "Caches/Google/Chrome", size: 2.2 * G, owner: "Google Chrome" },
+        { name: "Application Support/MobileSync/Backup", size: 24.0 * G, owner: "Finder / MobileSync" },
       ] },
-      { name: ".local/share", children: [
-        { name: "Steam", size: 38 * G, owner: "steam" },
-        { name: "Trash", size: 3.4 * G, owner: "corbeille" },
-      ] },
-      { name: "Images", size: 9.7 * G, owner: "sans propriétaire" },
+      { name: ".Trash", size: 3.4 * G, owner: "Corbeille" },
     ] },
-    { name: "var", children: [
-      { name: "cache/pacman/pkg", size: 11.8 * G, owner: "pacman" },
-      { name: "lib/docker", size: 17.5 * G, owner: "docker" },
-      { name: "log/journal", size: 2.2 * G, owner: "systemd" },
+    { name: "Applications", children: [
+      { name: "Xcode.app", size: 12.6 * G, owner: "Xcode" },
+      { name: "Docker.app", size: 2.4 * G, owner: "Docker" },
     ] },
-    { name: "usr", children: [
-      { name: "lib", size: 7.6 * G, owner: "paquets" },
-      { name: "share", size: 3.9 * G, owner: "paquets" },
-      { name: "bin", size: 1.2 * G, owner: "paquets" },
+    { name: "opt/homebrew", children: [
+      { name: "Cellar", size: 3.8 * G, owner: "Homebrew" },
+      { name: "Caskroom", size: 1.2 * G, owner: "Homebrew" },
     ] },
-    { name: "boot", size: 310 * M, owner: "linux" },
+    { name: "System", size: 11.4 * G, owner: "macOS" },
   ],
 };
 
 const LAYERS = [
-  { name: "Paquets", how: "base locale de pacman", trust: "Certaine" },
-  { name: "Sources connues", how: "détecteurs : cargo, Docker, journald…", trust: "Certaine" },
-  { name: "Marqueurs de projet", how: "Cargo.toml, package.json, .git…", trust: "Forte" },
-  { name: "Chemins XDG", how: "~/.cache, ~/.config, ~/.local/share", trust: "Moyenne" },
-  { name: "Observation", how: "programme vu par fanotify à l’écriture", trust: "Observée" },
+  { name: "Apps & Paquets", how: "bundles .app, Homebrew Cellar/Caskroom et reçus Apple", trust: "Certaine" },
+  { name: "Sources connues", how: "détecteurs macOS : Xcode, Homebrew, Time Machine, Docker…", trust: "Certaine" },
+  { name: "Marqueurs de projet", how: "Cargo.toml, Package.swift, .xcodeproj, package.json…", trust: "Forte" },
+  { name: "Bibliothèque macOS", how: "~/Library/*, /Library/* et ~/.cache/*", trust: "Moyenne" },
 ];
 
 const OWNED_PATHS = [
-  { path: "/usr/bin/git", layer: 0, owner: "git", why: "le paquet git déclare ce fichier" },
-  { path: "/var/lib/docker/overlay2", layer: 1, owner: "Docker", why: "un détecteur mesure les données de Docker" },
-  { path: "~/Projets/moteur/src", layer: 2, owner: "moteur", why: "le dossier contient un Cargo.toml" },
-  { path: "~/.config/mpv", layer: 3, owner: "mpv", why: "le nom du dossier correspond à une application installée" },
-  { path: "/srv/export.tar", layer: 4, owner: "rsync", why: "fanotify a vu rsync écrire ce fichier" },
-  { path: "/srv/ancien.img", layer: null, owner: null, why: "aucune couche ne le reconnaît : il reste orphelin et visible" },
+  { path: "/Applications/Xcode.app", layer: 0, owner: "Xcode", why: "le bundle .app déclare CFBundleIdentifier com.apple.dt.Xcode" },
+  { path: "~/Library/Developer/Xcode/DerivedData", layer: 1, owner: "Xcode", why: "un détecteur mesure les artefacts Xcode" },
+  { path: "~/Developer/moteur/Package.swift", layer: 2, owner: "moteur", why: "le dossier contient un Package.swift" },
+  { path: "~/Library/Containers/com.apple.Safari", layer: 3, owner: "Safari", why: "le bundle ID correspond à Safari" },
+  { path: "~/Divers/archive.dmg", layer: null, owner: null, why: "aucune couche ne le reconnaît : il reste orphelin et visible" },
 ];
 
 const STEPS = ["Demande", "Garde", "Simulation", "Confirmation", "Exécution", "Journal"];
 
 const CLEANUPS = [
-  { name: "Cache pacman", steps: [
-    { text: "L’action fait partie d’un catalogue fermé. Aucune commande libre n’est acceptée.", term: "<cmd>$ hdg-disk clean paccache_keep2 --execute</cmd>" },
-    { text: "Cette action ne reçoit aucun chemin : la garde vérifie seulement qu’elle est autorisée dans le helper.", term: "action   paccache_keep2\nchemin   aucun\n<ok>autorisée dans hdg-disk-helper</ok>" },
-    { text: "Le gain vient de la liste de fichiers donnée par paccache, sans estimation forfaitaire.", term: "commande  paccache -rk2\ngain      5.8 Gio, mesuré sur 214 fichiers" },
-    { text: "La commande exacte est affichée. Sans réponse positive, rien n’est lancé.", term: "Exécuter cette commande ? [o/N] <cmd>o</cmd>" },
-    { text: "Le helper demande une autorisation à Polkit, puis lance la commande. Le cache est mesuré avant et après.", term: "Polkit    <ok>autorisé</ok>\npaccache  <ok>terminé</ok>\nlibéré    5.8 Gio" },
-    { text: "Succès comme échec sont inscrits dans le journal.", term: "/var/lib/hdg-disk/actions.log\n{\"action_id\":\"paccache_keep2\",\"success\":true,…}" },
+  { name: "Snapshots Time Machine", steps: [
+    { text: "L’action fait partie d’un catalogue fermé. Aucune commande libre n’est acceptée.", term: "<cmd>$ adg-disk clean tm_thin_snapshots --execute</cmd>" },
+    { text: "Cette action ne reçoit aucun chemin : seule l’action whitelistée peut demander une élévation.", term: "action   tm_thin_snapshots\nchemin   aucun\n<ok>autorisée avec élévation ponctuelle</ok>" },
+    { text: "La commande exacte est affichée avant toute confirmation.", term: "commande  tmutil thinlocalsnapshots / 10000000000 4\nadmin     oui" },
+    { text: "Sans réponse positive, rien n’est lancé.", term: "Confirmer l'exécution ? [o/N] <cmd>o</cmd>" },
+    { text: "sudo (CLI) ou osascript (GUI) demande le mot de passe ou Touch ID une seule fois.", term: "sudo / osascript  <ok>autorisé</ok>\ntmutil            <ok>terminé</ok>" },
+    { text: "Succès comme échec sont inscrits dans le journal local.", term: "~/Library/Logs/adg-disk/actions.log\n{\"action_id\":\"tm_thin_snapshots\",\"success\":true,…}" },
   ] },
-  { name: "Mise à la corbeille", steps: [
-    { text: "Plusieurs dossiers peuvent être marqués dans l’Arborescence et traités en une fois.", term: "<cmd>$ hdg-disk clean move_to_trash --path ~/.cache/exemple --execute</cmd>" },
-    { text: "Le chemin est comparé aux zones protégées dans les deux sens : dedans, ou les contenant.", term: "~/.cache/exemple\n<ok>hors des zones protégées</ok>\n<ok>aucun programme ouvert ne l’utilise</ok>" },
-    { text: "Un déplacement ne libère rien tant que la corbeille n’est pas vidée. Le résultat le dit.", term: "vers         ~/.local/share/Trash\nrécupérable  740 Mio au vidage" },
-    { text: "Le chemin réel est affiché une dernière fois.", term: "Exécuter cette action ? [o/N] <cmd>o</cmd>" },
-    { text: "Le nom est réservé, puis le dossier déplacé. Un échec laisse la source intacte.", term: "<ok>déplacé dans la corbeille</ok>\nlibéré  0 o" },
-    { text: "L’action reste traçable, et le dossier restaurable depuis n’importe quel gestionnaire de fichiers.", term: "~/.local/state/hdg-disk/actions.log\n{\"action_id\":\"move_to_trash\",\"success\":true,…}" },
+  { name: "Mise à la Corbeille", steps: [
+    { text: "Plusieurs dossiers peuvent être marqués dans l’Arborescence et traités en une fois.", term: "<cmd>$ adg-disk clean move_to_trash --path ~/Library/Caches/exemple --execute</cmd>" },
+    { text: "Le chemin est vérifié face aux zones protégées macOS et aux applications ouvertes.", term: "~/Library/Caches/exemple\n<ok>hors des zones protégées</ok>\n<ok>aucune app ouverte ne l’utilise</ok>" },
+    { text: "Le déplacement vers ~/.Trash est réversible tant que la Corbeille n’est pas vidée.", term: "vers         ~/.Trash\nrécupérable  740 Mio au vidage" },
+    { text: "Le chemin réel est affiché une dernière fois.", term: "Confirmer l'exécution ? [o/N] <cmd>o</cmd>" },
+    { text: "En cas de collision, le nom est suffixé (nom 2, nom 3…).", term: "<ok>déplacé dans ~/.Trash</ok>\nlibéré  0 o" },
+    { text: "L’action reste traçable et restaurable depuis le Finder.", term: "~/Library/Logs/adg-disk/actions.log\n{\"action_id\":\"move_to_trash\",\"success\":true,…}" },
   ] },
   { name: "Chemin protégé", steps: [
-    { text: "Une faute de frappe ou un mauvais clic peut viser un dossier sensible.", term: "<cmd>$ hdg-disk clean move_to_trash --path ~/.ssh --execute</cmd>" },
-    { text: "Les secrets, le système, les fichiers de paquets et les dossiers des autres utilisateurs sont refusés. Le parcours s’arrête ici.", term: "~/.ssh\n<ko>refusé : chemin protégé par hdg-disk</ko>\ncode de sortie 1" },
+    { text: "Une faute de frappe ou un mauvais clic peut viser un dossier sensible.", term: "<cmd>$ adg-disk clean move_to_trash --path ~/Library/Keychains --execute</cmd>" },
+    { text: "Les secrets, /System, /Applications, /opt/homebrew et ~/Library entier sont refusés.", term: "~/Library/Keychains\n<ko>refusé : chemin protégé par adg-disk</ko>\ncode de sortie 1" },
   ] },
 ];
 
-// x, y, largeur ; la hauteur est constante.
 const NODES = {
-  cli: { x: 60, y: 46, w: 190, label: "hdg-disk", sub: "ligne de commande", right: "Utilisateur", text: "Toutes les fonctions en terminal, avec une sortie JSON pour les scripts.", src: "hdg-disk-cli" },
-  gui: { x: 470, y: 46, w: 190, label: "hdg-disk-gui", sub: "interface egui", right: "Utilisateur", text: "Les vues, la treemap et la confirmation des nettoyages. Aucune consommation de CPU au repos.", src: "hdg-disk-gui" },
-  core: { x: 34, y: 186, w: 155, label: "core", sub: "scanner et arbre", right: "Utilisateur", text: "Parcourt le disque en parallèle avec statx et range le résultat dans un arbre compact.", src: "hdg-disk-core" },
-  sources: { x: 200, y: 186, w: 155, label: "sources", sub: "attribution, nettoyage", right: "Utilisateur", text: "Lit la base pacman, lance les détecteurs, attribue les octets et prépare les nettoyages.", src: "hdg-disk-sources" },
-  index: { x: 366, y: 186, w: 155, label: "index", sub: "instantanés, historique", right: "Utilisateur", text: "Garde le dernier scan en zstd et l’historique dans redb, avec une rétention bornée.", src: "hdg-disk-index" },
-  volumes: { x: 532, y: 186, w: 155, label: "volumes", sub: "montage, santé", right: "Utilisateur", text: "Suit les disques en temps réel, demande les montages, déverrouillages et éjections, et lit la santé SMART.", src: "hdg-disk-volumes" },
-  fanotify: { x: 34, y: 368, w: 155, label: "fanotify", sub: "observation, en option", right: "Root, désactivé par défaut", text: "Note quel programme crée quel fichier. Chaque utilisateur ne voit que les siens.", src: "hdg-disk-helper" },
-  helper: { x: 200, y: 368, w: 155, label: "hdg-disk-helper", sub: "service D-Bus", right: "Root, liste fermée d’actions", text: "Seul programme privilégié du projet. Il refuse tout chemin et toute commande libre.", src: "hdg-disk-helper" },
-  polkit: { x: 366, y: 368, w: 155, label: "Polkit", sub: "autorisation", right: "Service du système", text: "Décide si l’utilisateur peut lancer une action privilégiée, au besoin avec un mot de passe.", src: "paquet polkit" },
-  udisks: { x: 532, y: 368, w: 155, label: "UDisks2", sub: "disques du système", right: "Root, service du système", text: "Monte, déverrouille et éjecte les volumes pour tous les bureaux Linux. hdg-disk n’ajoute donc aucun privilège.", src: "paquet udisks2" },
+  cli: { x: 60, y: 46, w: 190, label: "adg-disk", sub: "ligne de commande", right: "Utilisateur", text: "Toutes les fonctions en terminal, avec sortie JSON pour les scripts.", src: "adg-disk-cli" },
+  gui: { x: 470, y: 46, w: 190, label: "adg-disk-gui", sub: "interface egui", right: "Utilisateur", text: "Vues, treemap et confirmation des nettoyages dans adg-disk.app.", src: "adg-disk-gui" },
+  core: { x: 34, y: 186, w: 155, label: "core", sub: "scanner POSIX/APFS", right: "Utilisateur", text: "Parcourt le disque en parallèle (fstatat), gère les firmlinks APFS et lsof +L1.", src: "adg-disk-core" },
+  sources: { x: 200, y: 186, w: 155, label: "sources", sub: "attribution, nettoyage", right: "Utilisateur", text: "Registre .app/Homebrew, détecteurs macOS, libproc I/O et nettoyage sûr.", src: "adg-disk-sources" },
+  index: { x: 366, y: 186, w: 155, label: "index", sub: "instantanés, historique", right: "Utilisateur", text: "Garde le dernier scan en zstd (ADGD) et l’historique dans redb.", src: "adg-disk-index" },
+  volumes: { x: 532, y: 186, w: 155, label: "volumes", sub: "diskutil, SMART", right: "Utilisateur", text: "Lit les plists de diskutil, la santé smartctl et les processus lsof.", src: "adg-disk-volumes" },
+  elevation: { x: 200, y: 368, w: 155, label: "sudo / osascript", sub: "élévation ponctuelle", right: "À la demande", text: "Utilisé uniquement pour tmutil thinlocalsnapshots, sans démon permanent.", src: "cleanup/elevation.rs" },
+  diskutil: { x: 532, y: 368, w: 155, label: "diskutil / smartctl", sub: "outils macOS", right: "Système", text: "Monte, démonte, déverrouille APFS chiffré, éjecte et lit l’état SMART.", src: "macOS / Homebrew" },
 };
 
 const LINKS = [
   ["cli", "core"], ["cli", "sources"], ["cli", "index"], ["cli", "volumes"],
   ["gui", "core"], ["gui", "sources"], ["gui", "index"], ["gui", "volumes"],
-  ["cli", "helper"], ["gui", "helper"], ["fanotify", "helper"], ["helper", "polkit"], ["polkit", "udisks"], ["volumes", "udisks"],
+  ["sources", "elevation"], ["volumes", "diskutil"],
 ];
 
 const COMMANDS = [
-  ["hdg-disk scan ~ --top 10", "Classer les plus gros dossiers"],
-  ["hdg-disk scan / --save", "Enregistrer un scan pour suivre la croissance"],
-  ["hdg-disk scan ~ --json --exclude ~/.cache", "Exporter en JSON sans un dossier"],
-  ["hdg-disk scan /usr --json-ncdu", "Exporter au format ncdu"],
-  ["hdg-disk sources /", "Voir les caches et données connus d’Arch"],
-  ["hdg-disk programs / --cached", "Espace par programme, sans rescanner"],
-  ["hdg-disk growth /", "Voir ce qui a grossi depuis le scan précédent"],
-  ["hdg-disk open-deleted", "Fichiers supprimés mais encore ouverts"],
-  ["hdg-disk live --interval 2", "Suivre les écritures en direct"],
-  ["hdg-disk volumes", "Lister les disques et leurs volumes"],
-  ["hdg-disk mount PHOTOS", "Monter un volume par son nom"],
-  ["hdg-disk unlock /dev/sdb2", "Déverrouiller un volume chiffré et le monter"],
-  ["hdg-disk eject /dev/sdb", "Retirer un disque USB sans risque"],
-  ["hdg-disk health --refresh", "Relire la santé SMART des disques"],
-  ["hdg-disk clean --list", "Lister les nettoyages possibles"],
-  ["hdg-disk clean journal_vacuum", "Simuler le nettoyage du journal systemd"],
-  ["hdg-disk clean paccache_keep2 --keep 3 --execute", "Nettoyer le cache pacman en gardant 3 versions"],
-  ["hdg-disk clean move_to_trash --path ~/.cache/exemple --execute", "Mettre un dossier à la corbeille"],
+  ["adg-disk scan ~ --top 10", "Classer les plus gros dossiers"],
+  ["adg-disk scan / --save", "Enregistrer un scan pour suivre la croissance"],
+  ["adg-disk scan ~ --json --exclude ~/Library/Caches", "Exporter en JSON sans un dossier"],
+  ["adg-disk scan /Applications --json-ncdu", "Exporter au format ncdu"],
+  ["adg-disk sources /", "Voir les caches et données macOS détectés"],
+  ["adg-disk programs ~ --cached", "Espace par application, sans rescanner"],
+  ["adg-disk growth /", "Voir ce qui a grossi depuis le scan précédent"],
+  ["adg-disk open-deleted", "Fichiers supprimés encore ouverts (lsof +L1)"],
+  ["adg-disk live --interval 2", "Suivre les écritures en direct (libproc)"],
+  ["adg-disk refresh-app-index", "Rafraîchir l’index .app et Homebrew"],
+  ["adg-disk volumes", "Lister les disques et volumes APFS"],
+  ["adg-disk mount PHOTOS", "Monter un volume par son nom"],
+  ["adg-disk unlock ARCHIVES", "Déverrouiller un volume APFS chiffré"],
+  ["adg-disk eject disk4", "Éjecter un disque USB / Thunderbolt"],
+  ["adg-disk health --refresh", "Relire la santé SMART via smartctl"],
+  ["adg-disk clean --list", "Lister les nettoyages autorisés"],
+  ["adg-disk clean xcode_derived_data_clean --execute", "Vider Xcode DerivedData"],
+  ["adg-disk clean brew_cleanup --execute", "Nettoyer le cache Homebrew"],
+  ["adg-disk clean tm_thin_snapshots --execute", "Purger les snapshots Time Machine (admin)"],
+  ["adg-disk clean move_to_trash --path ~/Library/Caches/exemple --execute", "Mettre un dossier à la Corbeille"],
 ];

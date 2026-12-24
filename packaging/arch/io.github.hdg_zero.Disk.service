@@ -1,5 +1,0 @@
-[D-BUS Service]
-Name=io.github.hdg_zero.Disk
-Exec=/usr/lib/hdg-disk/hdg-disk-helper --system
-User=root
-SystemdService=hdg-disk-helper.service

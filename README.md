@@ -1,296 +1,95 @@
 <div align="center">
 
-<img src="packaging/arch/hdg-disk.svg" alt="Logo hdg-disk" width="96" />
+<img src="packaging/macos/adg-disk.svg" alt="Logo adg-disk" width="96" />
 
-# hdg-disk
+# adg-disk
 
-**Gestionnaire de stockage natif pour Arch Linux**  
-*Qu'est-ce qui remplit mon disque — et à quel programme cela appartient-il ?*
+**Gestionnaire de stockage natif pour macOS**  
+*Qu'est-ce qui remplit mon Mac — et à quelle application cela appartient-il ?*
 
-[![CI](https://img.shields.io/github/actions/workflow/status/hdg-zero/hdg-disk/ci.yml?branch=main&style=flat-square&label=CI&labelColor=000000&color=8297a6)](https://github.com/hdg-zero/hdg-disk/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/release/hdg-zero/hdg-disk?style=flat-square&label=Version&labelColor=000000&color=8297a6)](https://github.com/hdg-zero/hdg-disk/releases)
-![Arch Linux](https://img.shields.io/badge/Arch_Linux-x86__64-8297a6?style=flat-square&labelColor=000000&logo=arch-linux&logoColor=white)
+[![CI](https://img.shields.io/github/actions/workflow/status/aanatole/adg-disk/ci.yml?branch=main&style=flat-square&label=CI&labelColor=000000&color=8297a6)](https://github.com/aanatole/adg-disk/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/release/aanatole/adg-disk?style=flat-square&label=Version&labelColor=000000&color=8297a6)](https://github.com/aanatole/adg-disk/releases)
+![macOS](https://img.shields.io/badge/macOS-13%2B_Apple_Silicon_%2F_Intel-8297a6?style=flat-square&labelColor=000000&logo=apple&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-2024-8297a6?style=flat-square&labelColor=000000&logo=rust&logoColor=white)
 ![Licence](https://img.shields.io/badge/Licence-MIT%20%2F%20Apache--2.0-8297a6?style=flat-square&labelColor=000000)
 
-**[Documentation interactive](https://hdg-zero.github.io/hdg-disk/)** · [Télécharger](#-téléchargement--installation) · [Vue d'ensemble](#-pourquoi-hdg-disk-) · [Attribution](#-attribution-en-5-couches) · [CLI](#-utilisation-cli) · [GUI](#-interface-graphique-hdg-disk-gui) · [Volumes](#-volumes--santé-des-disques) · [Sécurité](#-nettoyage-sûr--services)
-
-<img src="docs/images/arborescence.png" alt="Onglet Arborescence : contenu de /usr et treemap synchronisée" width="900" />
-
 </div>
 
 ---
 
-## ⚡ Aperçu rapide
+## Aperçu rapide
 
-Les analyseurs classiques (`ncdu`, `dua`, `gdu`, `baobab`) répondent à *« quel dossier est gros ? »*. **hdg-disk** répond en quelques secondes à *« quel programme ou poste Arch en est propriétaire, qu'est-ce qui a grossi depuis hier, et comment nettoyer sans risque ? »*. Il monte et éjecte aussi les volumes, et surveille la santé des disques.
+**adg-disk** est un fork adapté à 100 % pour **macOS** (Apple Silicon & Intel) sans démon permanent. Il combine :
 
-```text
-$ hdg-disk scan /usr --top 5
-hdg-disk — /usr (1.76 Gio en 122 ms | 48058 inodes, 6 liens durs dédupliqués, 0 erreurs)
-Alloué : 1.76 Gio | Apparent : 1.68 Gio
-
-Alloué       Apparent     Part   Barre                Chemin
-1004 Mio     983 Mio       55.7% ██████████░░░░░░░░ /usr/lib
-471 Mio      467 Mio       26.2% █████░░░░░░░░░░░░░ /usr/lib/x86_64-linux-gnu
-459 Mio      400 Mio       25.4% █████░░░░░░░░░░░░░ /usr/share
-
-$ hdg-disk sources /
-Sources Arch détectées : 4 (10.6 Gio au total)
-
-Alloué       Catégorie      Source                             Action
-6.32 Gio     Développement  Artefacts Cargo (target/)          cargo clean (par projet)
-2.29 Gio     Développement  Autres caches dev (npm, pip…)      Purge ciblée / corbeille XDG
-1.99 Gio     Développement  Caches Cargo & Rustup              cargo clean gc / rustup
-16.0 Mio     Système        Journal systemd                    journalctl --vacuum-size=500M
-```
+- **Scanner parallèle POSIX/APFS** (`open` / `fdopendir` / `readdir` / `fstatat` + repli `jwalk`), déduplication des liens durs, mesure alloué vs apparent, gestion des **firmlinks APFS** (`/System/Volumes/Data`) et exclusion des volumes système / snapshots Time Machine.
+- **Détecteurs macOS** : Xcode (DerivedData, Archives, DeviceSupport, CoreSimulator), Homebrew (cache & dépendances inutilisées `brew autoremove`), sauvegardes iOS/iPadOS, journaux macOS, `DiagnosticReports`, snapshots locaux Time Machine (`tmutil`), fichiers supprimés encore ouverts (`lsof +L1`), navigateurs (Safari, Chrome, Firefox, Brave, Arc, Edge, Chromium), Docker Desktop / OrbStack / Colima, Podman, VMs (UTM, Parallels, VMware Fusion, Lima), pièces jointes Messages & Mail, Cargo/Rustup, SwiftPM, CocoaPods, et Corbeille (`~/.Trash`).
+- **Attribution en 4 couches** :
+  1. Bundles `.app` (`Contents/Info.plist`), formules/casks Homebrew et reçus Apple (`/var/db/receipts`).
+  2. Sources connues (détecteurs ci-dessus).
+  3. Marqueurs de projet (`Cargo.toml`, `Package.swift`, `.xcodeproj`, `package.json`, `.git`, `CACHEDIR.TAG`…).
+  4. Chemins `~/Library/*`, `/Library/*` et `~/.cache/*` avec table d'alias configurable (`~/Library/Application Support/adg-disk/aliases.toml`).
+- **Volumes APFS & santé SMART** via `diskutil` (`-plist`), `smartctl -j -a` (optionnel, via `brew install smartmontools`) et `lsof` (mode démo : `ADG_DISK_DEMO_VOLUMES=1`).
+- **I/O en direct** via `libproc` (`proc_pid_rusage`) avec regroupement des processus `Helper`.
+- **Nettoyage sûr sans démon** : simulation à blanc par défaut, protection stricte des zones macOS (`/System`, `/Applications`, `/opt/homebrew`, `~/Library/Keychains`, dossiers personnels majeurs…), Corbeille native macOS (`~/.Trash` / `.Trashes/<uid>`), journal d'audit JSONL (`~/Library/Logs/adg-disk/actions.log`), et élévation ponctuelle (`sudo` en CLI, `osascript` en GUI) sur liste blanche fermée.
 
 ---
 
-## 📦 Téléchargement & Installation
+## Installation
 
-Chaque version publiée ([Releases](https://github.com/hdg-zero/hdg-disk/releases)) contient un paquet Arch et une archive portable issus de la même compilation, avec empreintes SHA-256 et attestation de provenance : `gh attestation verify <fichier> --repo hdg-zero/hdg-disk`.
-
-### 1. Paquet natif Arch Linux (`.pkg.tar.zst`) — *Recommandé*
-
-Téléchargez `hdg-disk-*-x86_64.pkg.tar.zst` depuis la dernière [Release](https://github.com/hdg-zero/hdg-disk/releases) :
+### Compiler depuis les sources
 
 ```bash
-sudo pacman -U hdg-disk-*-x86_64.pkg.tar.zst
-```
-
-Le paquet installe automatiquement :
-- `hdg-disk` (`/usr/bin/hdg-disk`) et `hdg-disk-gui` (`/usr/bin/hdg-disk-gui`) + entrée bureau `.desktop`
-- `hdg-disk-helper` (`/usr/lib/hdg-disk/hdg-disk-helper`) + conf D-Bus (groupe `wheel`) & politique Polkit (`auth_admin_keep`)
-- L'unité systemd unique `hdg-disk-helper.service` et `/etc/hdg-disk/helper.conf` (fanotify désactivé par défaut)
-- Le hook libalpm `90-hdg-disk-pacman.hook` qui rafraîchit `/var/lib/hdg-disk/pacman-db.zst` après chaque transaction `pacman`
-
-### 2. Archive portable (`.tar.gz`)
-
-Pour une installation sans `pacman`, sur Arch ou une distribution aux bibliothèques aussi récentes.
-
-Téléchargez `hdg-disk-*-x86_64-linux.tar.gz`, extrayez et lancez le script d'installation inclus :
-
-```bash
-tar -xzf hdg-disk-*-x86_64-linux.tar.gz
-cd hdg-disk-*
-
-# Installation utilisateur sans root (~/.local/bin) :
-./install.sh
-
-# Ou installation système complète (avec helper D-Bus, Polkit, systemd, hook pacman) :
-sudo ./install.sh --system
-```
-
-### 3. Compiler depuis les sources
-
-```bash
-git clone https://github.com/hdg-zero/hdg-disk.git
-cd hdg-disk
+git clone https://github.com/aanatole/adg-disk.git
+cd adg-disk
 cargo build --release --locked --workspace
 ```
 
----
-
-## 🎯 Pourquoi hdg-disk ?
-
-| Fonctionnalité | Ce que fait hdg-disk |
-| :--- | :--- |
-| **Scanner parallèle `statx`** | `openat` + `RawDir` (`getdents64`) + `statx` sur `crossbeam-deque` — pas de `PathBuf` par fichier, déduplication des liens durs (`stx_nlink > 1`), repli `jwalk`, option `--features io-uring`. |
-| **Pièges Linux gérés** | Respecte `/proc/self/mountinfo` (sous-volumes **btrfs** inclus), distingue **alloué** (`st_blocks × 512`) et **apparent** (images `qcow2`), détecte les **fichiers supprimés encore ouverts** (`/proc/*/fd`). |
-| **15+ détecteurs Arch** | `*/target/` Cargo, `~/.cargo`/`~/.rustup`, `/var/cache/pacman/pkg`, builds AUR (`paru`/`yay`), paquets orphelins, `journald`, `coredump` par binaire, navigateurs, Flatpak OSTree, Docker (socket), Podman, snapshots btrfs (`qgroups` exclusifs), VM `qcow2`, corbeille, `npm`/`pip`/`uv`/`sccache`/`blender`/`godot`. |
-| **Instantanés & Croissance** | Rechargement instantané en **< 300 ms** au lancement (`postcard` + `zstd`), puis historique transactionnel `redb` pour voir **ce qui a grossi** entre deux scans, avec rétention automatique sur un an. |
-| **Nettoyage sûr** | Simulation à blanc par défaut, exécution de la commande exacte affichée, blocage des fichiers système et des paquets pacman, corbeille FreeDesktop par défaut et journal d'audit. |
-| **Volumes et santé** | Montage, déverrouillage LUKS, éjection et santé SMART/NVMe par UDisks2, sans privilège supplémentaire ; si un volume est occupé, les programmes qui le retiennent sont nommés. |
-| **Surveillance en direct** | Débits `cgroups v2` (`io.stat`), `/proc/<pid>/io` et démon `fanotify` optionnel pour attraper les processus qui écrivent *maintenant*. |
-
-> [!NOTE]
-> hdg-disk ne réimplémente pas la recherche de fichiers en double : utilisez **`czkawka-gui`** en complément (proposé en dépendance optionnelle).
-
----
-
-## 🧠 Attribution en 5 couches
-
-Chaque octet est rattaché à la couche la plus fiable qui le reconnaît, avec un **badge de confiance** affiché dans la CLI et la GUI (sans double comptage : la somme des propriétaires + orphelins égale exactement 100 % du scan) :
-
-| Couche | Mécanisme | Confiance | Couvre |
-| :---: | :--- | :---: | :--- |
-| **1** | Lecture directe de `/var/lib/pacman/local/*/{desc,files}` | 🟢 **Certaine** | `/usr`, `/etc`, `/opt` |
-| **2** | 15+ détecteurs Arch (cargo, pacman, Docker, qgroups, journald…) | 🟢 **Certaine** | `/var`, conteneurs, VM, snapshots |
-| **3** | Marqueurs (`CACHEDIR.TAG`, `Cargo.toml`, `package.json`, `.git`…) | 🔵 **Forte** | `target/`, `node_modules`, dépôts |
-| **4** | Chemins XDG (`~/.cache`, `~/.config`, `~/.local/share`, `~/.var/app`) | 🟡 **Moyenne** | Données et caches utilisateur |
-| **5** | Démon `fanotify` (`FAN_REPORT_DFID_NAME` → PID → exécutable → paquet) | 🟠 **Observée** | Tout fichier écrit depuis l'activation |
-
----
-
-## 🏛️ Architecture & Sécurité
-
-Seul le binaire restreint `hdg-disk-helper` peut s'exécuter en `root` (à la demande via D-Bus + Polkit `auth_admin_keep`). La GUI `hdg-disk-gui` et le scanner tournent **toujours en utilisateur**.
-
-```mermaid
-flowchart LR
-    subgraph User["Espace utilisateur (sans root)"]
-        CLI["hdg-disk (CLI)"]
-        GUI["hdg-disk-gui (egui)"]
-        CORE["hdg-disk-core\nstatx • arbre arène • ncdu"]
-        SRC["hdg-disk-sources\npacman • 15 détecteurs • cleanup"]
-        IDX["hdg-disk-index\nzstd • redb"]
-        VOL["hdg-disk-volumes\ndisques • montage • SMART"]
-        CLI --> CORE & SRC & IDX & VOL
-        GUI --> CORE & SRC & IDX & VOL
-    end
-
-    subgraph System["Service du système (root)"]
-        UDISKS["UDisks2"]
-    end
-
-    subgraph Root["Helper restreint (root)"]
-        HELPER["hdg-disk-helper\nAPI D-Bus whitelistée"]
-        POLKIT["Polkit\nauth_admin_keep"]
-        FAN["fanotify\n(démon optionnel)"]
-        HELPER --- POLKIT
-        HELPER --- FAN
-    end
-
-    VOL -- "D-Bus org.freedesktop.UDisks2" --> UDISKS
-    UDISKS --- POLKIT
-
-    CLI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
-    GUI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
-    HELPER -- "Créateurs observés, filtrés par UID" --> CLI & GUI
-```
-
----
-
-## 💻 Utilisation CLI
+### Construire le bundle `adg-disk.app` et le `.dmg` (sur macOS)
 
 ```bash
-# Scanner un dossier ou / (équivalent -x activé par défaut)
-hdg-disk scan /
-hdg-disk scan / --save                 # Sauvegarde l'instantané zstd + l'historique redb
-hdg-disk scan /usr --json-ncdu         # Export JSON interopérable ncdu v1
-hdg-disk scan ~ --json --exclude ~/.cache   # Totaux et classement en JSON, sans un dossier
-
-# Tableau de bord des sources Arch détectées
-hdg-disk sources /
-
-# Attribution par programme (5 couches)
-hdg-disk programs /
-hdg-disk programs / --cached           # Lecture instantanée depuis le dernier instantané
-
-# Ce qui a grossi depuis le scan précédent
-hdg-disk growth /
-
-# Fichiers supprimés encore tenus ouverts par un processus (lsof +L1)
-hdg-disk open-deleted
-
-# Écritures en direct (cgroups v2 + /proc/<pid>/io + fanotify)
-hdg-disk live --interval 2 --count 5
-
-# Disques, volumes et santé SMART
-hdg-disk volumes
-hdg-disk mount PHOTOS                  # Par nom, UUID ou périphérique ; --read-only possible
-hdg-disk unlock /dev/sdb2              # Demande la phrase secrète, puis monte le contenu
-hdg-disk eject /dev/sdb                # Démonte et verrouille tout, puis éteint le disque
-hdg-disk health --refresh
-
-# Nettoyage sûr (toujours en simulation tant que --execute n'est pas passé)
-hdg-disk clean --list
-hdg-disk clean journal_vacuum
-hdg-disk clean journal_vacuum --execute
-hdg-disk clean paccache_keep2 --keep 3 # Versions conservées par paquet (2 par défaut)
-hdg-disk clean move_to_trash --path ~/.cache/exemple --execute
+./scripts/package.sh dist
 ```
 
-`sources`, `programs`, `growth`, `open-deleted`, `volumes` et `health` acceptent aussi `--json`. Codes de sortie : `0` succès, `1` erreur, nettoyage en échec, disque défaillant ou données absentes (pas d'historique, pas de cache), `2` arguments invalides.
+Une formule Homebrew est également fournie dans `packaging/macos/adg-disk.rb`.
+
+> **Accès complet au disque** : pour mesurer l'intégralité de `~/Library/Messages`, `~/Library/Mail`, `MobileSync/Backup` et `~/.Trash`, accordez l'autorisation *Accès complet au disque* à votre terminal et à `adg-disk.app` dans *Réglages Système > Confidentialité et sécurité*.
 
 ---
 
-## 🖥️ Interface graphique (`hdg-disk-gui`)
+## Utilisation CLI
 
 ```bash
-hdg-disk-gui [CHEMIN]
+adg-disk scan ~ --top 10
+adg-disk scan / --save                 # Sauvegarde l'instantané zstd + historique redb
+adg-disk scan ~ --json-ncdu            # Export JSON compatible ncdu v1
+adg-disk sources /
+adg-disk programs ~ --cached
+adg-disk growth /
+adg-disk open-deleted                  # lsof -nP +L1
+adg-disk live --interval 2 --count 5   # libproc proc_pid_rusage
+adg-disk refresh-app-index
+
+adg-disk volumes
+adg-disk mount PHOTOS
+adg-disk unlock ARCHIVES
+adg-disk eject disk4
+adg-disk health --refresh
+
+adg-disk clean --list
+adg-disk clean xcode_derived_data_clean
+adg-disk clean brew_cleanup --execute
+adg-disk clean move_to_trash --path ~/Library/Caches/exemple --execute
 ```
 
-L'interface reprend le thème « Verre noir » de [hdg-hyprland](https://github.com/hdg-zero/hdg-hyprland) : fond noir pur, accent bleu-gris. Elle utilise `inter-font` et `ttf-jetbrains-mono-nerd` si ces paquets sont installés, sinon les polices intégrées.
-
-| Onglet | Rôle |
-| :--- | :--- |
-| **Sources** | Cartes par catégorie Arch, filtres et boutons *Simuler / Nettoyer* avec modale de confirmation. |
-| **Programmes** | Tableau virtualisé par propriétaire, badge de confiance, delta de croissance et éditeur d'alias XDG (`~/.config/hdg-disk/aliases.toml`). |
-| **Arborescence** | Exploration triée par taille allouée + marquage multiple style `dua`, conservé d'un scan à l'autre et traité en une seule confirmation + **Treemap squarified** interactif synchronisé. |
-| **Croissance** | Comparateur entre scans passés (par programme et par dossier) + courbe multi-séries des principaux propriétaires. |
-| **En direct** | Débits `cgroups v2` + `/proc/<pid>/io` (rafraîchis uniquement lorsque l'onglet est actif — **0 % CPU au repos**), flux `fanotify` et fichiers fantômes. |
-| **Volumes** | Une carte par disque : santé, occupation, montage, déverrouillage, éjection et analyse d'un volume en un clic. |
-
----
-
-## 💽 Volumes & santé des disques
-
-<div align="center">
-<img src="docs/images/volumes.png" alt="Onglet Volumes, avec trois disques simulés : santé, occupation et actions" width="900" />
-</div>
-
-- **Aucun nouveau privilège** : hdg-disk passe par [UDisks2](https://storaged.org/), le service déjà utilisé par les bureaux Linux. C'est lui qui monte, et Polkit qui autorise.
-- **Temps réel** : un disque branché ou retiré apparaît sans actualisation, et rien n'est interrogé périodiquement.
-- **Système protégé** : ni démontage, ni verrouillage, ni éjection pour ce qui porte `/`, `/boot`, `/home` ou l'échange actif.
-- **Volume occupé** : le message nomme les programmes qui le retiennent. Rien n'est démonté de force.
-- **Phrase secrète** : jamais acceptée en argument de commande, et effacée de la mémoire de hdg-disk après usage.
-- **Santé** : la dernière mesure connue est affichée sans réveiller le disque. « Relire la santé » ou `--refresh` en demande une nouvelle.
-
-Partitionnement et formatage ne sont pas proposés.
-
----
-
-## 🛡️ Nettoyage sûr & Services
-
-- **Protection stricte** : refus de `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, des snapshots btrfs, du dossier personnel entier, de ses secrets (`~/.ssh`, `~/.gnupg`, `~/.password-store`, trousseaux), de tout fichier d'un paquet pacman, et de tout répertoire qui contient l'un d'eux.
-- **Simulation fidèle** : la commande affichée est celle qui est exécutée. Une suite de commandes s'arrête au premier échec, et l'espace libéré est mesuré avant et après, ou lu dans la sortie de l'outil (Docker, Podman). Sans mesure fiable, hdg-disk affiche « inconnu » plutôt qu'une estimation.
-- **Vérification des processus actifs** : bloque le nettoyage d'un cache navigateur/IDE tant que le programme tourne.
-- **Réversible par défaut** : les suppressions utilisateur passent par la corbeille FreeDesktop, celle du dossier personnel (`~/.local/share/Trash`) ou celle du volume (`.Trash-$UID`). L'espace n'est récupéré qu'au vidage. `trash_empty` ne vide que la corbeille personnelle.
-- **Paquets orphelins** : même définition que `pacman -Qdtq` ; une dépendance optionnelle d'un paquet installé n'est pas orpheline.
-- **Snapshots snapper** : `snapper cleanup number` applique la rétention `NUMBER_LIMIT` de chaque configuration.
-- **Journal d'audit** : chaque exécution, réussie ou non, est tracée dans `~/.local/state/hdg-disk/actions.log`, et dans `/var/lib/hdg-disk/actions.log` pour les actions du helper. Si le journal ne peut pas être écrit, le résultat est affiché avec un avertissement.
-- **Confidentialité** : les créateurs observés par `fanotify` (`/var/lib/hdg-disk/observed.zst`) ne sont lisibles que par root ; le helper ne transmet à chacun que ses fichiers et ceux du système.
-
-Activer les services optionnels (sur Arch après installation du paquet) :
+Pour essayer les volumes sans toucher à vos disques :
 
 ```bash
-# Helper D-Bus pour le nettoyage système et la lecture des zones root
-sudo systemctl enable --now hdg-disk-helper.service
-
-# Optionnel : activer aussi fanotify dans le même helper
-echo 'HDG_DISK_FANOTIFY=1' | sudo tee /etc/hdg-disk/helper.conf
-sudo systemctl restart hdg-disk-helper.service
+./scripts/demo-volumes.sh cargo run -p adg-disk-cli -- volumes
+./scripts/demo-volumes.sh cargo run -p adg-disk-gui
 ```
 
 ---
 
-<details>
-<summary><b>📂 Structure du workspace, banc de performance & documentation technique</b></summary>
+## Licence
 
-- `crates/hdg-disk-core` : moteur `statx`/`getdents64`, arbre arène, `mountinfo`, diff, `ncdu`, `/proc/*/fd`.
-- `crates/hdg-disk-sources` : base pacman, 15 détecteurs, marqueurs, XDG, attribution 5 couches, `cgroups v2`, `cleanup`.
-- `crates/hdg-disk-index` : instantanés `zstd` + historique `redb`.
-- `crates/hdg-disk-volumes` : client UDisks2 (disques, montage, LUKS, éjection, santé).
-- `crates/hdg-disk-helper` : service D-Bus `zbus`, Polkit et démon `fanotify`.
-- `crates/hdg-disk-cli` : binaire CLI `hdg-disk`.
-- `crates/hdg-disk-gui` : binaire GUI `hdg-disk-gui`.
-- `packaging/arch/` : `PKGBUILD`, hook libalpm, unités systemd, D-Bus, Polkit, `.desktop`.
-- `scripts/bench.sh` : compare `./scripts/bench.sh /usr` avec `du -xs --block-size=1` (écart vérifié : `0.000 %`) et lance `hyperfine` vs `dua` / `gdu`.
-- `scripts/package.sh` : construit le paquet Arch et l'archive portable, comme la release.
-- `scripts/demo-volumes.sh` : lance une commande avec des disques simulés, par exemple `scripts/demo-volumes.sh cargo run -p hdg-disk-gui`.
-- `site/` : documentation interactive publiée sur GitHub Pages.
-- [CHANGELOG.md](CHANGELOG.md) : historique des versions.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : spécifications internes détaillées, risques et parades.
-
-</details>
-
----
-
-## 📄 Licence
-
-Ce projet est distribué sous double licence, au choix :
-
-- Licence **MIT** ([LICENSE-MIT](LICENSE-MIT))
-- Licence **Apache 2.0** ([LICENSE-APACHE](LICENSE-APACHE))
+Distribué sous double licence **MIT** ([LICENSE-MIT](LICENSE-MIT)) ou **Apache-2.0** ([LICENSE-APACHE](LICENSE-APACHE)).

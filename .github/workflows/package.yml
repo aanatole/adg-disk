@@ -1,6 +1,5 @@
-name: Paquet
+name: Paquet macOS
 
-# Appelé par la release ; lancé seul uniquement quand l'empaquetage change.
 on:
   workflow_call:
   workflow_dispatch:
@@ -17,22 +16,28 @@ concurrency:
 
 jobs:
   package:
-    name: Paquet Arch et archive portable
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    name: Bundle .app, .dmg & archive (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - name: Installer les dépendances de construction
-        run: pacman -Syu --noconfirm --needed git rust polkit dbus systemd pacman-contrib udisks2
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Construire
-        run: scripts/package.sh dist
+      - name: Installer la cible Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "${{ matrix.target }}"
+
+      - name: Construire le bundle macOS
+        run: scripts/package.sh dist "${{ matrix.target }}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hdg-disk-paquets
+          name: adg-disk-macos-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0

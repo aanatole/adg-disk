@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Vérifie que Cargo.toml, PKGBUILD et CHANGELOG.md portent la même version, et le tag s'il est donné.
+# Vérifie que Cargo.toml, packaging/macos/Info.plist et CHANGELOG.md portent la même version,
+# ainsi que le tag Git s'il est fourni.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 cargo_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
-pkgbuild_version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+plist_short=$(grep -A1 'CFBundleShortVersionString' packaging/macos/Info.plist | sed -n 's/.*<string>\([^<]*\)<\/string>.*/\1/p')
+plist_build=$(grep -A1 '<key>CFBundleVersion</key>' packaging/macos/Info.plist | sed -n 's/.*<string>\([^<]*\)<\/string>.*/\1/p')
 
 fail() {
     echo "Erreur : $1" >&2
@@ -12,7 +14,8 @@ fail() {
 }
 
 [[ -n "$cargo_version" ]] || fail "version absente de Cargo.toml"
-[[ "$pkgbuild_version" == "$cargo_version" ]] || fail "PKGBUILD ($pkgbuild_version) diffère de Cargo.toml ($cargo_version)"
+[[ "$plist_short" == "$cargo_version" ]] || fail "Info.plist CFBundleShortVersionString ($plist_short) diffère de Cargo.toml ($cargo_version)"
+[[ "$plist_build" == "$cargo_version" ]] || fail "Info.plist CFBundleVersion ($plist_build) diffère de Cargo.toml ($cargo_version)"
 grep -qF "## [$cargo_version]" CHANGELOG.md || fail "CHANGELOG.md n'a pas de section $cargo_version"
 if [[ $# -gt 0 && "$1" != "v$cargo_version" ]]; then
     fail "le tag $1 ne correspond pas à la version $cargo_version"

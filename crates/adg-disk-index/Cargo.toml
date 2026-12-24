@@ -1,0 +1,21 @@
+[package]
+name = "adg-disk-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Persistance rapide des instantanés (zstd) et historique de croissance (redb) pour adg-disk"
+
+[dependencies]
+adg-disk-core = { path = "../adg-disk-core" }
+adg-disk-sources = { path = "../adg-disk-sources" }
+anyhow.workspace = true
+libc.workspace = true
+postcard.workspace = true
+redb.workspace = true
+serde.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

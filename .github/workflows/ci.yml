@@ -1,6 +1,5 @@
 name: CI
 
-# Une vérification par PR, une par fusion (elle alimente le cache). La documentation seule n'en lance aucune.
 on:
   push:
     branches: [main]
@@ -23,9 +22,13 @@ env:
 
 jobs:
   check:
-    name: Format, Clippy & Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    name: Format, Clippy & Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -49,6 +52,3 @@ jobs:
 
       - name: Exécuter les tests du workspace
         run: cargo test --workspace --locked
-
-      - name: Vérifier la compilation io_uring
-        run: cargo check -p hdg-disk-core --features io-uring --locked

@@ -1,0 +1,20 @@
+[package]
+name = "adg-disk-volumes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Disques, volumes APFS, montage, chiffrement et santé SMART via diskutil et smartctl sur macOS"
+
+[dependencies]
+anyhow.workspace = true
+jiff.workspace = true
+libc.workspace = true
+plist.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

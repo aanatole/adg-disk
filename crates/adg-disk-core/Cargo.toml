@@ -1,0 +1,20 @@
+[package]
+name = "adg-disk-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Moteur de scan disque parallèle POSIX/APFS, arbre mémoire arène, montages macOS, diff et export ncdu pour adg-disk"
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-deque.workspace = true
+jiff.workspace = true
+jwalk.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

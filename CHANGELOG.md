@@ -2,6 +2,23 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.5.0] - 2026-12-24
+
+### Modifié
+
+- **Adaptation complète pour macOS** et renommage du projet en **adg-disk** (`aanatole/adg-disk`).
+- Scanner parallèle POSIX/APFS (`opendir`/`readdir` + `fstatat` + repli `jwalk`), gestion des firmlinks APFS (`/System/Volumes/Data`) et exclusion des volumes système et snapshots Time Machine.
+- Détection des fichiers supprimés encore ouverts via `lsof -nP +L1 -F pcnstDi`.
+- Attribution en 4 couches macOS : bundles `.app` / formules & casks Homebrew / reçus Apple, sources connues macOS (Xcode, Homebrew, sauvegardes iOS, DiagnosticReports, Time Machine, Safari/Chrome/Firefox/Arc, Docker/OrbStack/Colima, Podman, UTM/Parallels/VMware/Lima, Messages/Mail, `~/.Trash`), marqueurs de projet (+ SwiftPM, CocoaPods, Xcode), et résolution `~/Library` / `/Library` / `~/.cache`.
+- I/O temps réel via `libproc` (`proc_pid_rusage`) avec regroupement des processus Helper.
+- Volumes et santé SMART via `diskutil` (`list -plist`, `info -plist`, `apfs list -plist`), `smartctl -j -a`, `lsof` et mode démo `ADG_DISK_DEMO_VOLUMES=1`.
+- Corbeille native macOS (`~/.Trash` et `/Volumes/<vol>/.Trashes/<uid>`), élévation ponctuelle (`sudo` en CLI, `osascript` en GUI) sans démon permanent.
+- Empaquetage macOS (`adg-disk.app`, `.dmg`, `.tar.gz`, formule Homebrew) et CI GitHub Actions sur `macos-15`.
+
+### Supprimé
+
+- Tout le code et l'empaquetage spécifiques Arch/Linux (`hdg-disk-helper`, D-Bus, Polkit, fanotify, `io_uring`, `statx`, `pacman`, `UDisks2`, `systemd`, `btrfs`/`snapper`, `PKGBUILD`).
+
 ## [0.4.0] - 2026-12-24
 
 ### Ajouté

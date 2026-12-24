@@ -1,0 +1,28 @@
+[package]
+name = "adg-disk-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Interface en ligne de commande pour adg-disk (macOS)"
+
+[[bin]]
+name = "adg-disk"
+path = "src/main.rs"
+
+[dependencies]
+adg-disk-core = { path = "../adg-disk-core" }
+adg-disk-index = { path = "../adg-disk-index" }
+adg-disk-sources = { path = "../adg-disk-sources" }
+adg-disk-volumes = { path = "../adg-disk-volumes" }
+anyhow.workspace = true
+clap.workspace = true
+jiff.workspace = true
+libc.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
