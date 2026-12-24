@@ -34,7 +34,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Vérifier la compilation io_uring
-        run: cargo check -p cendre-core --features io-uring
+        run: cargo check -p hdg-disk-core --features io-uring
 
   package-tarball:
     name: Archive portable Linux x86_64
@@ -54,23 +54,23 @@ jobs:
 
       - name: Assembler l'archive téléchargeable
         run: |
-          mkdir -p dist/cendre-linux-x86_64/bin dist/cendre-linux-x86_64/packaging
-          cp target/release/cendre target/release/cendre-gui target/release/cendre-helper dist/cendre-linux-x86_64/bin/
-          strip dist/cendre-linux-x86_64/bin/*
-          cp -r packaging/arch dist/cendre-linux-x86_64/packaging/
-          cp scripts/install.sh dist/cendre-linux-x86_64/install.sh
-          chmod +x dist/cendre-linux-x86_64/install.sh
-          cp README.md dist/cendre-linux-x86_64/
-          tar -C dist -czf dist/cendre-linux-x86_64.tar.gz cendre-linux-x86_64
-          (cd dist && sha256sum cendre-linux-x86_64.tar.gz > SHA256SUMS-tarball.txt)
-          rm -rf dist/cendre-linux-x86_64
+          mkdir -p dist/hdg-disk-linux-x86_64/bin dist/hdg-disk-linux-x86_64/packaging
+          cp target/release/hdg-disk target/release/hdg-disk-gui target/release/hdg-disk-helper dist/hdg-disk-linux-x86_64/bin/
+          strip dist/hdg-disk-linux-x86_64/bin/*
+          cp -r packaging/arch dist/hdg-disk-linux-x86_64/packaging/
+          cp scripts/install.sh dist/hdg-disk-linux-x86_64/install.sh
+          chmod +x dist/hdg-disk-linux-x86_64/install.sh
+          cp README.md dist/hdg-disk-linux-x86_64/
+          tar -C dist -czf dist/hdg-disk-linux-x86_64.tar.gz hdg-disk-linux-x86_64
+          (cd dist && sha256sum hdg-disk-linux-x86_64.tar.gz > SHA256SUMS-tarball.txt)
+          rm -rf dist/hdg-disk-linux-x86_64
 
       - name: Publier l'archive portable
         uses: actions/upload-artifact@v4
         with:
-          name: cendre-linux-x86_64-tarball
+          name: hdg-disk-linux-x86_64-tarball
           path: |
-            dist/cendre-linux-x86_64.tar.gz
+            dist/hdg-disk-linux-x86_64.tar.gz
             dist/SHA256SUMS-tarball.txt
           retention-days: 30
 
@@ -86,7 +86,7 @@ jobs:
         run: |
           PKGVER=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
           mkdir -p dist build_ctx
-          git archive --format=tar.gz --prefix="Cendre-${PKGVER}/" HEAD -o "build_ctx/cendre-${PKGVER}.tar.gz"
+          git archive --format=tar.gz --prefix="hdg-disk-${PKGVER}/" HEAD -o "build_ctx/hdg-disk-${PKGVER}.tar.gz"
           cp packaging/arch/PKGBUILD build_ctx/PKGBUILD
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" build_ctx/PKGBUILD
           docker run --rm \
@@ -98,15 +98,15 @@ jobs:
               useradd -m builder
               chown -R builder:builder /build
               su - builder -c "cd /build && makepkg --noconfirm"
-              cp /build/cendre-*.pkg.tar.zst /out/
-              (cd /out && sha256sum cendre-*.pkg.tar.zst > SHA256SUMS-arch.txt)
+              cp /build/hdg-disk-*.pkg.tar.zst /out/
+              (cd /out && sha256sum hdg-disk-*.pkg.tar.zst > SHA256SUMS-arch.txt)
             '
 
       - name: Publier le paquet Arch (.pkg.tar.zst)
         uses: actions/upload-artifact@v4
         with:
-          name: cendre-archlinux-pkg
+          name: hdg-disk-archlinux-pkg
           path: |
-            dist/cendre-*.pkg.tar.zst
+            dist/hdg-disk-*.pkg.tar.zst
             dist/SHA256SUMS-arch.txt
           retention-days: 30

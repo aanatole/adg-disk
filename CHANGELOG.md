@@ -2,6 +2,18 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.3.0] - 2026-12-24
+
+### Modifié
+
+- **Cendre devient hdg-disk.** Commandes `hdg-disk` et `hdg-disk-gui`, service `hdg-disk-helper`, nom D-Bus `io.github.hdg_zero.Disk`, actions Polkit `io.github.hdg-zero.disk.*`, variables `HDG_DISK_*`, dossiers `/etc/hdg-disk`, `/var/lib/hdg-disk` et `~/.config/hdg-disk`.
+- Interface au thème « Verre noir » de hdg-hyprland, polices Inter et JetBrains Mono si elles sont installées, nouveau logo.
+- Aucune reprise des données ni de la configuration de Cendre : désinstallez l'ancien paquet avant d'installer celui-ci.
+
+### Supprimé
+
+- Migration de l'historique des versions 0.1.
+
 ## [0.2.0] - 2026-12-24
 
 ### Ajouté
@@ -55,7 +67,8 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon 
 
 ## Versions antérieures
 
-Voir les [versions publiées](https://github.com/hdg-zero/Cendre/releases).
+Voir les [versions publiées](https://github.com/hdg-zero/hdg-disk/releases).
 
-[0.2.0]: https://github.com/hdg-zero/Cendre/compare/v0.1.7...v0.2.0
-[0.1.7]: https://github.com/hdg-zero/Cendre/compare/v0.1.6...v0.1.7
+[0.3.0]: https://github.com/hdg-zero/hdg-disk/compare/ab1fc84...v0.3.0
+[0.2.0]: https://github.com/hdg-zero/hdg-disk/compare/v0.1.7...ab1fc84
+[0.1.7]: https://github.com/hdg-zero/hdg-disk/compare/v0.1.6...v0.1.7

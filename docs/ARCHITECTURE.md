@@ -1,17 +1,17 @@
-# Architecture de Cendre
+# Architecture de hdg-disk
 
-**Cendre** est un analyseur de stockage natif en Rust conçu pour Arch Linux, qui combine un parcours disque parallèle (`getdents64` + `statx`), une attribution par programme en 5 couches, un index persistant (`zstd` + `redb`), une interface `egui`/`eframe` réactive et un helper privilégié isolé via D-Bus et Polkit.
+**hdg-disk** est un analyseur de stockage natif en Rust conçu pour Arch Linux, qui combine un parcours disque parallèle (`getdents64` + `statx`), une attribution par programme en 5 couches, un index persistant (`zstd` + `redb`), une interface `egui`/`eframe` réactive et un helper privilégié isolé via D-Bus et Polkit.
 
 ## Vue d'ensemble et frontière de privilèges
 
 ```mermaid
 flowchart LR
     subgraph User["Espace utilisateur (sans privilèges root)"]
-        CLI["cendre-cli (cendre)"]
-        GUI["cendre-gui (eframe/egui)"]
-        CORE["cendre-core (scanner statx, arbre arène)"]
-        SRC["cendre-sources (pacman, 15 détecteurs, 5 couches, cleanup)"]
-        IDX["cendre-index (snapshots zstd, historique redb)"]
+        CLI["hdg-disk-cli (hdg-disk)"]
+        GUI["hdg-disk-gui (eframe/egui)"]
+        CORE["hdg-disk-core (scanner statx, arbre arène)"]
+        SRC["hdg-disk-sources (pacman, 15 détecteurs, 5 couches, cleanup)"]
+        IDX["hdg-disk-index (snapshots zstd, historique redb)"]
         CLI --> CORE
         CLI --> SRC
         CLI --> IDX
@@ -21,30 +21,30 @@ flowchart LR
     end
 
     subgraph Root["Helper privilégié restreint"]
-        HELPER["cendre-helper (root)"]
+        HELPER["hdg-disk-helper (root)"]
         POLKIT["Polkit (auth_admin_keep)"]
         FAN["fanotify (optionnel)"]
         HELPER --> POLKIT
         HELPER --> FAN
     end
 
-    CLI -- "D-Bus org.cendre.Helper" --> HELPER
-    GUI -- "D-Bus org.cendre.Helper" --> HELPER
+    CLI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
+    GUI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
     HELPER -- "Créateurs observés, filtrés par UID" --> CLI & GUI
 ```
 
-Seul `cendre-helper` tourne avec privilèges root (activable à la demande via D-Bus). L'interface graphique et l'analyseur restent entièrement dans l'espace utilisateur.
+Seul `hdg-disk-helper` tourne avec privilèges root (activable à la demande via D-Bus). L'interface graphique et l'analyseur restent entièrement dans l'espace utilisateur.
 
 ## Découpage en crates
 
 | Crate | Rôle | Privilèges |
 | --- | --- | --- |
-| `cendre-core` | Scanner `statx` + `getdents64` (`crossbeam-deque`), repli `jwalk`, `io_uring` optionnel, arbre compact, `mountinfo`, diff, export `ncdu`, `/proc/*/fd` | Utilisateur |
-| `cendre-sources` | Base locale pacman (`/var/lib/pacman/local`), 15 détecteurs Arch + `open_deleted`, marqueurs de projet, résolution XDG, attribution 5 couches, `cgroups v2` / `/proc/<pid>/io`, catalogue de nettoyage sûr | Utilisateur |
-| `cendre-index` | Instantanés `postcard` + `zstd` (< 300 ms au démarrage), base transactionnelle `redb` (historique scans, répertoires, propriétaires) | Utilisateur |
-| `cendre-helper` | Service D-Bus `zbus` (`org.cendre.Helper`) protégé par Polkit avec liste blanche fermée d'actions + démon `fanotify` optionnel | Root restreint |
-| `cendre-cli` | Binaire `cendre` (`scan`, `sources`, `programs`, `growth`, `live`, `clean`, `open-deleted`, `refresh-pacman-index`) | Utilisateur |
-| `cendre-gui` | Binaire `cendre-gui` (`egui`/`eframe`, 0 % CPU au repos, 5 vues + treemap squarified + modale de confirmation + journal) | Utilisateur |
+| `hdg-disk-core` | Scanner `statx` + `getdents64` (`crossbeam-deque`), repli `jwalk`, `io_uring` optionnel, arbre compact, `mountinfo`, diff, export `ncdu`, `/proc/*/fd` | Utilisateur |
+| `hdg-disk-sources` | Base locale pacman (`/var/lib/pacman/local`), 15 détecteurs Arch + `open_deleted`, marqueurs de projet, résolution XDG, attribution 5 couches, `cgroups v2` / `/proc/<pid>/io`, catalogue de nettoyage sûr | Utilisateur |
+| `hdg-disk-index` | Instantanés `postcard` + `zstd` (< 300 ms au démarrage), base transactionnelle `redb` (historique scans, répertoires, propriétaires) | Utilisateur |
+| `hdg-disk-helper` | Service D-Bus `zbus` (`io.github.hdg_zero.Disk`) protégé par Polkit avec liste blanche fermée d'actions + démon `fanotify` optionnel | Root restreint |
+| `hdg-disk-cli` | Binaire `hdg-disk` (`scan`, `sources`, `programs`, `growth`, `live`, `clean`, `open-deleted`, `refresh-pacman-index`) | Utilisateur |
+| `hdg-disk-gui` | Binaire `hdg-disk-gui` (`egui`/`eframe`, 0 % CPU au repos, 5 vues + treemap squarified + modale de confirmation + journal) | Utilisateur |
 
 ## Modèle mémoire de l'arbre (`ScanTree`)
 
@@ -62,13 +62,13 @@ Seul `cendre-helper` tourne avec privilèges root (activable à la demande via D
 | 2. Sources connues | 15 détecteurs Arch (cargo, pacman, AUR, journald, coredump, Docker, Podman, Flatpak, snapper/qgroups, VM, navigateurs, corbeille…) | Certaine |
 | 3. Marqueurs projet | `CACHEDIR.TAG`, `Cargo.toml`, `package.json`, `.git`, `pyproject.toml`, `go.mod`, `project.godot`, `CMakeLists.txt` | Forte |
 | 4. Chemins XDG | `~/.cache/<x>`, `~/.config/<x>`, `~/.local/share/<x>`, `~/.var/app/<id>` via table d'alias + `.desktop` + `/usr/bin` | Moyenne |
-| 5. Observation | Démon `fanotify` (`FAN_REPORT_DFID_NAME`) enregistrant le processus/paquet créateur dans `/var/lib/cendre/observed.zst` | Observée |
+| 5. Observation | Démon `fanotify` (`FAN_REPORT_DFID_NAME`) enregistrant le processus/paquet créateur dans `/var/lib/hdg-disk/observed.zst` | Observée |
 
 L'agrégation par propriétaire additionne uniquement la taille propre de chaque nœud (`node.allocated_bytes - sum(children.allocated_bytes)`), garantissant que la somme des propriétaires + orphelins égale exactement le total du scan sans double comptage.
 
 ## Sécurité et nettoyage sûr
 
-Le module `cendre-sources::cleanup` est découpé par responsabilité :
+Le module `hdg-disk-sources::cleanup` est découpé par responsabilité :
 
 | Fichier | Rôle |
 | --- | --- |
@@ -79,14 +79,15 @@ Le module `cendre-sources::cleanup` est découpé par responsabilité :
 | `audit.rs` | Journal JSONL des exécutions |
 
 
-- Aucun appel shell libre ni chemin libre dans `cendre-helper` : API D-Bus fermée aux seules 6 actions système (`PaccacheKeep2`, `JournalVacuum`, `CoredumpClean`, `DockerPrune`, `PacmanOrphansRemove`, `SnapperDeleteOld`), authentification Polkit sur `SimulateAction`, `ExecuteAction`, `GetRootSourceStats` et `GetRecentFanotifyEvents`, et accès D-Bus limité à `root` et au groupe `wheel`.
+- Aucun appel shell libre ni chemin libre dans `hdg-disk-helper` : API D-Bus fermée aux seules 6 actions système (`PaccacheKeep2`, `JournalVacuum`, `CoredumpClean`, `DockerPrune`, `PacmanOrphansRemove`, `SnapperDeleteOld`), authentification Polkit sur `SimulateAction`, `ExecuteAction`, `GetRootSourceStats` et `GetRecentFanotifyEvents`, et accès D-Bus limité à `root` et au groupe `wheel`.
 - Garde `is_protected_path` refusant tout chemin relatif ou contenant `.` / `..`, sans jamais canonicaliser le dernier composant (un lien symbolique vers un projet n'expose jamais sa cible). Les zones protégées (`/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, `/.snapshots`, `/timeshift-btrfs`, dossier personnel et ses secrets, `/home` d'autrui, fichiers d'un paquet pacman) sont comparées dans les deux sens : un chemin à l'intérieur d'une zone est refusé, un ancêtre qui la contient aussi. La garde ne s'applique qu'aux actions qui reçoivent un chemin.
-- Un seul processus `cendre-helper` configuré par `/etc/cendre/helper.conf` (`CENDRE_FANOTIFY=1`), écrivant son état dans `/var/lib/cendre/`. `pacman-db.zst` est public ; `observed.zst` et `actions.log` sont réservés à root (`0600`). `GetObservedCreators` filtre les créateurs selon l'UID donné par le bus : l'appelant voit ses fichiers et ceux de root hors de `/home`. Un auteur non identifié (`UNKNOWN_UID`) n'est montré qu'à root.
-- Secours `pkexec` limité au binaire installé `/usr/lib/cendre/cendre-helper`, jamais à un binaire voisin de l'appelant. Note : le durcissement systemd et les actions privilèges restent à valider sur une VM Arch réelle.
+- Un seul processus `hdg-disk-helper` configuré par `/etc/hdg-disk/helper.conf` (`HDG_DISK_FANOTIFY=1`), écrivant son état dans `/var/lib/hdg-disk/`. `pacman-db.zst` est public ; `observed.zst` et `actions.log` sont réservés à root (`0600`). `GetObservedCreators` filtre les créateurs selon l'UID donné par le bus : l'appelant voit ses fichiers et ceux de root hors de `/home`. Un auteur non identifié (`UNKNOWN_UID`) n'est montré qu'à root.
+- Secours `pkexec` limité au binaire installé `/usr/lib/hdg-disk/hdg-disk-helper`, jamais à un binaire voisin de l'appelant. Note : le durcissement systemd et les actions privilèges restent à valider sur une VM Arch réelle.
 - Vérification préalable qu'aucun processus cible (Firefox, Chromium, VS Code…) ne tourne avant de toucher son cache, reconnu par un nom de répertoire entier.
 - Corbeille FreeDesktop par défaut : renommage dans la corbeille personnelle, sinon dans celle du volume (`$top/.Trash/$uid` ou `$top/.Trash-$uid`), sinon copie. Le nom est réservé par création exclusive du `.trashinfo` ; la copie conserve liens symboliques, droits et dates, et refuse fichiers spéciaux et montages imbriqués. Un échec laisse la source intacte.
-- Journal d'audit JSONL dans `~/.local/state/cendre/actions.log`, et `/var/lib/cendre/actions.log` pour le helper. Échecs compris. Un journal inaccessible est signalé par `ExecutionResult::audit_warning` sans masquer le résultat.
+- Journal d'audit JSONL dans `~/.local/state/hdg-disk/actions.log`, et `/var/lib/hdg-disk/actions.log` pour le helper. Échecs compris. Un journal inaccessible est signalé par `ExecutionResult::audit_warning` sans masquer le résultat.
 - Orphelins calculés comme `pacman -Qdtq` : installés comme dépendance et requis par aucun paquet, `optdepends` et `provides` compris.
+- Le thème de la GUI (`theme.rs`) reprend les couleurs « Verre noir » de hdg-hyprland dans leur variante opaque ; `fonts.rs` charge Inter et JetBrains Mono depuis `/usr/share/fonts`, avec repli sur les polices d'egui. Le logo est dessiné deux fois à l'identique : `draw_logo` et `packaging/arch/hdg-disk.svg`.
 - Dans la GUI, les marques de l'arborescence sont des chemins (`marks.rs`), car un `NodeId` ne vaut que pour un scan. `cleanup_modal.rs` simule, confirme et exécute un lot de demandes, et garde affichées celles qui ont échoué.
 
 ## Mesure des gains
@@ -108,18 +109,18 @@ Une mesure dont une partie est illisible est aussi « inconnue ».
 
 ## Commandes externes
 
-`cendre-sources::command` exécute les commandes de mesure en locale `C`, lit stdout et stderr pendant l'exécution et distingue outil absent, échec et délai dépassé (5 s, 30 s pour `paccache`). Un échec apparaît dans les notes de la source concernée ; un outil absent est ignoré.
+`hdg-disk-sources::command` exécute les commandes de mesure en locale `C`, lit stdout et stderr pendant l'exécution et distingue outil absent, échec et délai dépassé (5 s, 30 s pour `paccache`). Un échec apparaît dans les notes de la source concernée ; un outil absent est ignoré.
 
 ## Historique (`redb`)
 
-- Propriétaires indexés par `(scan, couche, nom)` dans `owner_history_v2`. La table `owner_history` des versions 0.1 est migrée à la première ouverture ; faute de couche connue, ses scans sont comparés par nom.
+- Propriétaires indexés par `(scan, couche, nom)` : deux couches peuvent porter le même nom.
 - Les codes de couche (`layer_code`) sont stables et ne doivent jamais être réattribués.
 - Rétention par racine, appliquée à chaque enregistrement : les 5 derniers scans, puis un par jour sur une semaine, un par semaine sur huit et un par mois sur un an.
 - La base est compactée quand elle dépasse 16 Mio et que plus de la moitié est vide.
 
 ## Formats persistants
 
-Chaque fichier `zstd` commence par la version de son propre format (`cendre-index/src/snapshot.rs`). Changer une structure impose d'incrémenter sa version : le fichier ancien est alors ignoré et recalculé.
+Chaque fichier `zstd` commence par la version de son propre format (`hdg-disk-index/src/snapshot.rs`). Changer une structure impose d'incrémenter sa version : le fichier ancien est alors ignoré et recalculé.
 
 ## Risques et parades
 
@@ -128,4 +129,4 @@ Chaque fichier `zstd` commence par la version de son propre format (`cendre-inde
 | Quotas btrfs désactivés | Détection d'échec de `btrfs qgroup show`, repli mesuré et note explicite vers `btrfs quota enable` / `btrfs filesystem du` |
 | Débordement de file `fanotify` | Gestion explicite de `FAN_Q_OVERFLOW` : incrément du compteur, événement `OVERFLOW_RESCAN_NEEDED` et invitation au rescan |
 | Surface d'attaque du helper root | API D-Bus fermée sans chemin libre + vérification Polkit `auth_admin_keep` |
-| Heuristique XDG imparfaite | Badge de confiance visible + éditeur d'alias utilisateur dans `~/.config/cendre/aliases.toml` |
+| Heuristique XDG imparfaite | Badge de confiance visible + éditeur d'alias utilisateur dans `~/.config/hdg-disk/aliases.toml` |

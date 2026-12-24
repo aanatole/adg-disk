@@ -347,106 +347,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cendre-cli"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "cendre-core",
- "cendre-helper",
- "cendre-index",
- "cendre-sources",
- "chrono",
- "clap",
- "libc",
- "serde",
- "serde_json",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "cendre-core"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "chrono",
- "crossbeam-deque",
- "io-uring",
- "jwalk",
- "libc",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "cendre-gui"
-version = "0.2.0"
-dependencies = [
- "cendre-core",
- "cendre-helper",
- "cendre-index",
- "cendre-sources",
- "chrono",
- "eframe",
- "egui",
- "tempfile",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "cendre-helper"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "cendre-core",
- "cendre-index",
- "cendre-sources",
- "chrono",
- "clap",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "zbus",
-]
-
-[[package]]
-name = "cendre-index"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "cendre-core",
- "cendre-sources",
- "chrono",
- "libc",
- "postcard",
- "redb",
- "serde",
- "tempfile",
- "zstd",
-]
-
-[[package]]
-name = "cendre-sources"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "cendre-core",
- "chrono",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1285,6 +1185,106 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash 0.2.0",
+]
+
+[[package]]
+name = "hdg-disk-cli"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "hdg-disk-core",
+ "hdg-disk-helper",
+ "hdg-disk-index",
+ "hdg-disk-sources",
+ "libc",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hdg-disk-core"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "crossbeam-deque",
+ "io-uring",
+ "jwalk",
+ "libc",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "hdg-disk-gui"
+version = "0.3.0"
+dependencies = [
+ "chrono",
+ "eframe",
+ "egui",
+ "hdg-disk-core",
+ "hdg-disk-helper",
+ "hdg-disk-index",
+ "hdg-disk-sources",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hdg-disk-helper"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "hdg-disk-core",
+ "hdg-disk-index",
+ "hdg-disk-sources",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zbus",
+]
+
+[[package]]
+name = "hdg-disk-index"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hdg-disk-core",
+ "hdg-disk-sources",
+ "libc",
+ "postcard",
+ "redb",
+ "serde",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
+name = "hdg-disk-sources"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hdg-disk-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

@@ -1,0 +1,24 @@
+[package]
+name = "hdg-disk-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Interface en ligne de commande pour hdg-disk"
+
+[[bin]]
+name = "hdg-disk"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+hdg-disk-core = { path = "../hdg-disk-core" }
+hdg-disk-helper = { path = "../hdg-disk-helper" }
+hdg-disk-index = { path = "../hdg-disk-index" }
+hdg-disk-sources = { path = "../hdg-disk-sources" }
+chrono.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
