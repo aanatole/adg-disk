@@ -1,13 +1,14 @@
 //! Interface en ligne de commande `cendre`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
+use serde::Serialize;
 
 use cendre_core::{
-    NodeId, ScanOptions, ScannerBackend, export_ncdu_json, format_bar, format_bytes, format_rate,
-    format_signed_bytes, scan, scan_open_deleted,
+    DirSummary, NodeId, ScanError, ScanOptions, ScannerBackend, export_ncdu_json, format_bar,
+    format_bytes, format_optional_bytes, format_rate, format_signed_bytes, scan, scan_open_deleted,
 };
 use cendre_helper::{HelperClient, load_observed_creators};
 use cendre_index::{
@@ -15,15 +16,17 @@ use cendre_index::{
     save_pacman_cache, save_snapshot,
 };
 use cendre_sources::{
-    ActionLog, CleanupRequest, DetectorContext, LiveIoMonitor, PacmanDb, SystemCommandRunner,
-    XdgResolver, attribute_tree, execute_action, list_catalog, run_all_detectors, simulate_action,
+    ActionLog, CleanupRequest, DetectorContext, LiveIoMonitor, OwnerLayer, PacmanDb,
+    SystemCommandRunner, XdgResolver, attribute_tree, execute_action, list_catalog,
+    run_all_detectors, simulate_action,
 };
 
 #[derive(Parser, Debug)]
 #[command(
     name = "cendre",
     version,
-    about = "Analyseur de stockage natif pour Arch Linux avec attribution par programme"
+    about = "Analyseur de stockage natif pour Arch Linux avec attribution par programme",
+    after_help = "Codes de sortie : 0 succès, 1 erreur ou nettoyage en échec, 2 arguments invalides."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -56,12 +59,20 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = BackendArg::Statx)]
         backend: BackendArg,
 
+        /// Ignore ce répertoire et son contenu (répétable, relatif au répertoire courant)
+        #[arg(long, value_name = "CHEMIN")]
+        exclude: Vec<PathBuf>,
+
+        /// Sortie JSON : totaux et répertoires classés
+        #[arg(long, conflicts_with = "json_ncdu")]
+        json: bool,
+
         /// Exporte l'arbre au format JSON compatible ncdu sur stdout
         #[arg(long)]
         json_ncdu: bool,
 
-        /// Sauvegarde l'instantané zstd et l'historique redb
-        #[arg(long)]
+        /// Sauvegarde l'instantané zstd et l'historique redb (scan complet uniquement)
+        #[arg(long, conflicts_with = "exclude")]
         save: bool,
 
         /// Nombre maximal de répertoires affichés
@@ -157,7 +168,7 @@ enum Commands {
         #[arg(long)]
         path: Option<PathBuf>,
 
-        /// Nombre de versions/snapshots à conserver
+        /// Versions conservées par paquet (paccache_keep2 uniquement, 2 par défaut)
         #[arg(long)]
         keep: Option<u32>,
 
@@ -178,7 +189,40 @@ enum Commands {
     },
 }
 
+/// Résultat de `cendre scan --json`.
+#[derive(Serialize)]
+struct ScanSummary<'a> {
+    root_path: &'a Path,
+    allocated_bytes: u64,
+    apparent_bytes: u64,
+    duration_ms: u64,
+    total_inodes: u64,
+    hardlinks_deduped: u64,
+    errors: &'a [ScanError],
+    directories: Vec<DirSummary>,
+}
+
+/// Le scanner compare des chemins canoniques ; un chemin inexistant est une faute de frappe.
+fn resolve_excludes(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    paths
+        .iter()
+        .map(|path| {
+            std::fs::canonicalize(path)
+                .with_context(|| format!("--exclude {} introuvable", path.display()))
+        })
+        .collect()
+}
+
+/// Termine sans bruit quand le lecteur ferme le tube (`cendre … | head`), au lieu de paniquer.
+fn restore_default_sigpipe() {
+    // SAFETY : appelé au début de `main`, avant tout autre thread ; SIG_DFL n'installe aucun code.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
 fn main() -> Result<()> {
+    restore_default_sigpipe();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -195,6 +239,8 @@ fn main() -> Result<()> {
             one_file_system,
             threads,
             backend,
+            exclude,
+            json,
             json_ncdu,
             save,
             top,
@@ -202,6 +248,7 @@ fn main() -> Result<()> {
         } => {
             let mut opts = ScanOptions::new(path);
             opts.one_file_system = one_file_system;
+            opts.exclude_paths = resolve_excludes(&exclude)?;
             if let Some(t) = threads {
                 opts.threads = t;
             }
@@ -213,13 +260,13 @@ fn main() -> Result<()> {
             let mut tree = scan(&opts, None)?;
             if save {
                 let pacman = load_pacman_db_smart(&idx_paths);
-                let runner = SystemCommandRunner;
+                let runner = SystemCommandRunner::default();
                 let ctx =
                     DetectorContext::system(tree.root_path.clone(), &pacman, Some(&tree), &runner);
                 let findings = run_all_detectors(&ctx);
                 let home = ctx.home.clone();
                 let xdg = XdgResolver::load(&home, &pacman);
-                let history = HistoryStore::open(&idx_paths.history_db_path)?;
+                let mut history = HistoryStore::open(&idx_paths.history_db_path)?;
                 let observed = load_observed_creators();
                 let report = attribute_tree(&mut tree, &pacman, &findings, &xdg, &observed);
                 save_snapshot(&tree, &idx_paths.snapshot_path_for(&tree.root_path))?;
@@ -234,6 +281,20 @@ fn main() -> Result<()> {
             }
 
             let root = tree.get(NodeId::ROOT).expect("racine présente");
+            if json {
+                let summary = ScanSummary {
+                    root_path: &tree.root_path,
+                    allocated_bytes: root.allocated_bytes,
+                    apparent_bytes: root.apparent_bytes,
+                    duration_ms: tree.scan_duration_ms,
+                    total_inodes: tree.total_inodes,
+                    hardlinks_deduped: tree.hardlinks_deduped,
+                    errors: &tree.errors,
+                    directories: tree.top_directories(depth, top),
+                };
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+                return Ok(());
+            }
             println!(
                 "Cendre — {} ({} en {} ms | {} inodes, {} liens durs dédupliqués, {} erreurs)",
                 tree.root_path.display(),
@@ -269,7 +330,7 @@ fn main() -> Result<()> {
         }
         Commands::Sources { path, json } => {
             let pacman = load_pacman_db_smart(&idx_paths);
-            let runner = SystemCommandRunner;
+            let runner = SystemCommandRunner::default();
             let ctx = DetectorContext::system(path, &pacman, None, &runner);
             let findings = run_all_detectors(&ctx);
 
@@ -311,18 +372,16 @@ fn main() -> Result<()> {
                 load_attribution_cache(&attr_cache_path)
                     .context("lecture du cache d'attribution")?
             } else if cached {
-                println!(
-                    "Aucun instantané en cache pour {} (exécutez `cendre scan {} --save` d'abord).",
-                    canonical.display(),
+                bail!(
+                    "aucun instantané en cache pour {0} : exécutez `cendre scan {0} --save`",
                     canonical.display()
                 );
-                return Ok(());
             } else {
                 let mut opts = ScanOptions::new(canonical.clone());
                 opts.one_file_system = one_file_system;
                 let mut tree = scan(&opts, None)?;
                 let pacman = load_pacman_db_smart(&idx_paths);
-                let runner = SystemCommandRunner;
+                let runner = SystemCommandRunner::default();
                 let ctx =
                     DetectorContext::system(tree.root_path.clone(), &pacman, Some(&tree), &runner);
                 let findings = run_all_detectors(&ctx);
@@ -374,11 +433,10 @@ fn main() -> Result<()> {
             let canonical = std::fs::canonicalize(&path).unwrap_or(path);
             let history = HistoryStore::open(&idx_paths.history_db_path)?;
             let Some((old, new, summary)) = history.growth_since_previous(&canonical)? else {
-                println!(
-                    "Pas encore assez d'historique pour {} (au moins 2 `cendre scan --save` requis).",
+                bail!(
+                    "historique insuffisant pour {} : au moins 2 `cendre scan --save` requis",
                     canonical.display()
                 );
-                return Ok(());
             };
 
             if json {
@@ -396,8 +454,9 @@ fn main() -> Result<()> {
             println!("Par programme :");
             for od in summary.owner_diffs.iter().take(top) {
                 println!(
-                    "  {:<28} {:>12} (maintenant {})",
+                    "  {:<28} {:<20} {:>12} (maintenant {})",
                     od.owner,
+                    od.layer.map_or("-", OwnerLayer::label_fr),
                     format_signed_bytes(od.delta_allocated),
                     format_bytes(od.new_allocated),
                 );
@@ -491,8 +550,13 @@ fn main() -> Result<()> {
             println!("Action   : {} [{}]", sim.title, sim.safety.label_fr());
             println!("Commande : {}", sim.exact_command);
             println!(
-                "Gain est.: {} | Réversible : {} | Root requis : {}",
-                format_bytes(sim.estimated_bytes),
+                "{} : {} | Réversible : {} | Root requis : {}",
+                if sim.moves_to_trash {
+                    "Récupérable au vidage"
+                } else {
+                    "Gain est."
+                },
+                format_optional_bytes(sim.estimated_bytes),
                 if sim.reversible { "Oui" } else { "Non" },
                 if sim.requires_root { "Oui" } else { "Non" },
             );
@@ -530,9 +594,9 @@ fn main() -> Result<()> {
             };
 
             println!(
-                "\nRésultat : {} ({} libérés)\n{}",
+                "\nRésultat : {} (espace libéré : {})\n{}",
                 if res.success { "Succès" } else { "Échec" },
-                format_bytes(res.bytes_freed),
+                format_optional_bytes(res.bytes_freed),
                 res.message
             );
             if let Some(warning) = &res.audit_warning {
