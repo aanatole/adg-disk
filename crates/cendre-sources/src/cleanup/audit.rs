@@ -18,7 +18,7 @@ pub struct ActionLogEntry {
     pub action_id: String,
     pub command: String,
     pub dry_run: bool,
-    pub bytes_freed: u64,
+    pub bytes_freed: Option<u64>,
     pub success: bool,
     pub message: String,
 }

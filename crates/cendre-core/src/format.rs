@@ -21,6 +21,34 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Formate une taille éventuellement inconnue.
+pub fn format_optional_bytes(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| "inconnu".to_string(), format_bytes)
+}
+
+/// Lit une taille écrite par un outil externe (`1.5G`, `2.5GB`, `1 GiB`).
+///
+/// `GB` est décimal (docker, podman) ; `G` et `GiB` sont binaires (systemd, coreutils).
+pub fn parse_size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let value: f64 = text[..split].parse().ok()?;
+    let unit = text[split..].trim().to_ascii_uppercase();
+    if unit.is_empty() || unit == "B" {
+        return Some(value as u64);
+    }
+    let (prefix, suffix) = unit.split_at_checked(1)?;
+    let exponent = ["K", "M", "G", "T"].iter().position(|p| *p == prefix)? as i32 + 1;
+    let base: f64 = match suffix {
+        "B" => 1000.0,
+        "" | "IB" => 1024.0,
+        _ => return None,
+    };
+    Some((value * base.powi(exponent)) as u64)
+}
+
 /// Formate un delta signé (`+1.25 Gio`, `-420 Mio`).
 pub fn format_signed_bytes(delta: i64) -> String {
     if delta == 0 {
@@ -52,7 +80,19 @@ mod tests {
         assert_eq!(format_bytes(512), "512 o");
         assert_eq!(format_bytes(1024), "1.00 Kio");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.00 Mio");
+        assert_eq!(format_optional_bytes(None), "inconnu");
         assert_eq!(format_signed_bytes(-2048), "-2.00 Kio");
         assert_eq!(format_rate(1024 * 1024), "1.00 Mio/s");
+    }
+
+    #[test]
+    fn sizes_of_external_tools_are_parsed() {
+        assert_eq!(parse_size("1.5G"), Some(3 << 29));
+        assert_eq!(parse_size("2.5GB"), Some(2_500_000_000));
+        assert_eq!(parse_size("1 GiB"), Some(1 << 30));
+        assert_eq!(parse_size("12kB"), Some(12_000));
+        assert_eq!(parse_size("0B"), Some(0));
+        assert_eq!(parse_size("8 parsecs"), None);
+        assert_eq!(parse_size(""), None);
     }
 }

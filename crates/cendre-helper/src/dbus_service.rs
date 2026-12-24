@@ -197,7 +197,7 @@ impl CendreHelperService {
         self.ensure_authorized(conn, &header, ACTION_READ_ROOT)
             .await?;
         let pacman = PacmanDb::load_default();
-        let runner = SystemCommandRunner;
+        let runner = SystemCommandRunner::default();
         let ctx = DetectorContext::system(std::path::PathBuf::from("/"), &pacman, None, &runner);
         let findings = run_all_detectors(&ctx);
         serde_json::to_string(&findings).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))

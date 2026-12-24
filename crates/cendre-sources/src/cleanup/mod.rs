@@ -36,7 +36,10 @@ pub struct DryRunResult {
     pub action_id: String,
     pub title: String,
     pub exact_command: String,
-    pub estimated_bytes: u64,
+    /// `None` quand aucune mesure fiable n'existe avant l'exécution.
+    pub estimated_bytes: Option<u64>,
+    /// L'espace n'est récupéré qu'au vidage de la corbeille.
+    pub moves_to_trash: bool,
     pub safety: SafetyLevel,
     pub reversible: bool,
     pub requires_root: bool,
@@ -49,7 +52,8 @@ pub struct DryRunResult {
 pub struct ExecutionResult {
     pub action_id: String,
     pub exact_command: String,
-    pub bytes_freed: u64,
+    /// `None` quand l'espace libéré n'a pas pu être mesuré.
+    pub bytes_freed: Option<u64>,
     pub success: bool,
     pub message: String,
     /// Renseigné si l'action a été exécutée mais n'a pas pu être journalisée.
@@ -67,6 +71,7 @@ pub fn simulate_action(req: &CleanupRequest, pacman: &PacmanDb) -> Result<DryRun
         title: spec.title,
         exact_command: plan.operation.to_string(),
         estimated_bytes: plan.estimate(),
+        moves_to_trash: plan.moves_to_trash(),
         safety: spec.safety,
         reversible: spec.reversible && !req.permanent,
         requires_root: spec.requires_root,
@@ -91,7 +96,7 @@ pub fn execute_action(
 
     let (success, bytes_freed, message) = match &outcome {
         Ok(done) => (done.success, done.bytes_freed, done.message.clone()),
-        Err(err) => (false, 0, format!("{err:#}")),
+        Err(err) => (false, None, format!("{err:#}")),
     };
     let logged = log.append(&ActionLogEntry {
         timestamp: chrono::Utc::now().to_rfc3339(),
@@ -142,7 +147,7 @@ mod tests {
             action_id: "trash_empty".into(),
             command: "rm -rf ...".into(),
             dry_run: false,
-            bytes_freed: 1024,
+            bytes_freed: Some(1024),
             success: true,
             message: "ok".into(),
         })

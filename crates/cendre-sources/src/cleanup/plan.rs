@@ -1,5 +1,6 @@
 //! Plan d'exécution typé : la simulation l'affiche, l'exécution le lance.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -8,12 +9,13 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
-use cendre_core::format_bytes;
+use cendre_core::{format_bytes, parse_size};
 
 use super::CleanupRequest;
 use super::catalog::CleanupActionId;
 use super::protect::{active_warning_for_path, is_protected_path};
 use super::trash::{empty_trash, home_trash_dir, move_to_xdg_trash, remove_any};
+use crate::command::{CommandOutput, CommandRunner, SystemCommandRunner};
 use crate::detectors::measure_dir_fs;
 use crate::pacman::PacmanDb;
 
@@ -21,6 +23,8 @@ const PACMAN_CACHE_DIR: &str = "/var/cache/pacman/pkg";
 const JOURNAL_DIR: &str = "/var/log/journal";
 const COREDUMP_DIR: &str = "/var/lib/systemd/coredump";
 const COREDUMP_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+const JOURNAL_MAX_BYTES: u64 = 500 * 1024 * 1024;
+const PACCACHE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_PACKAGE_VERSIONS: u32 = 2;
 
 /// Commande externe et ses arguments, sans interprétation par un shell.
@@ -109,7 +113,8 @@ impl fmt::Display for Operation {
 /// Résultat brut d'un plan exécuté.
 pub(super) struct Outcome {
     pub success: bool,
-    pub bytes_freed: u64,
+    /// `None` quand l'espace libéré n'a pas pu être mesuré.
+    pub bytes_freed: Option<u64>,
     pub message: String,
 }
 
@@ -120,7 +125,7 @@ pub(super) struct ActionPlan {
     /// Répertoire mesuré avant et après pour connaître l'espace libéré.
     measured: Option<PathBuf>,
     /// Taille connue d'avance quand aucun répertoire ne peut être mesuré.
-    known_size: u64,
+    known_size: Option<u64>,
     details: String,
     /// Raison qui interdit l'exécution : outil manquant ou programme ouvert.
     pub blocker: Option<String>,
@@ -227,7 +232,7 @@ impl ActionPlan {
                 )
             }
             CleanupActionId::CargoGc => (
-                single("cargo", &["cache", "-a"]),
+                single("cargo-cache", &["cache", "-a"]),
                 Some(home_dir()?.join(".cargo/registry")),
                 "Nettoyage du cache Cargo".into(),
             ),
@@ -254,12 +259,12 @@ impl ActionPlan {
             ),
             CleanupActionId::DockerPrune => (
                 single("docker", &["system", "prune", "-f"]),
-                Some("/var/lib/docker".into()),
+                None,
                 "Supprime conteneurs arrêtés, réseaux et images dangling".into(),
             ),
             CleanupActionId::PodmanPrune => (
                 single("podman", &["system", "prune", "-f"]),
-                Some(home_dir()?.join(".local/share/containers/storage")),
+                None,
                 "Supprime conteneurs arrêtés et images inutilisées Podman".into(),
             ),
             CleanupActionId::PacmanOrphansRemove => {
@@ -277,7 +282,7 @@ impl ActionPlan {
                     id,
                     operation,
                     measured: None,
-                    known_size: orphans.iter().map(|p| p.installed_size).sum(),
+                    known_size: Some(orphans.iter().map(|p| p.installed_size).sum()),
                     details: format!(
                         "{} paquet(s) requis par aucun autre, même optionnellement",
                         orphans.len()
@@ -331,7 +336,7 @@ impl ActionPlan {
             id,
             operation,
             measured,
-            known_size: 0,
+            known_size: None,
             details,
             blocker: None,
         })
@@ -345,24 +350,43 @@ impl ActionPlan {
             .iter()
             .map(|c| c.program)
             .find(|program| !tool_in_path(program))?;
-        Some(match package_of(program) {
-            Some(pkg) => format!(
-                "Outil '{program}' introuvable : installez le paquet '{pkg}' (sudo pacman -S {pkg})"
-            ),
-            None => format!("Outil '{program}' introuvable dans PATH"),
-        })
+        Some(format!(
+            "Outil '{program}' introuvable{}",
+            install_hint(program)
+        ))
     }
 
-    /// Estimation du gain, sans rien modifier.
-    pub fn estimate(&self) -> u64 {
-        let size = self.measured.as_deref().map_or(0, allocated_size);
-        match self.id {
-            CleanupActionId::PaccacheKeep2 => size / 2,
-            CleanupActionId::CargoGc => size / 3,
-            CleanupActionId::DockerPrune | CleanupActionId::PodmanPrune => size / 4,
-            CleanupActionId::JournalVacuum => size.saturating_sub(500 * 1024 * 1024),
-            _ => size + self.known_size,
+    /// Espace que l'opération devrait traiter, ou `None` s'il ne peut pas être établi.
+    pub fn estimate(&self) -> Option<u64> {
+        if self.blocker.is_some() {
+            return None;
         }
+        match (self.id, &self.operation) {
+            (CleanupActionId::PaccacheKeep2, Operation::Commands(commands)) => {
+                paccache_candidates_size(commands)
+            }
+            (CleanupActionId::JournalVacuum, _) => {
+                allocated_size(Path::new(JOURNAL_DIR)).map(|s| s.saturating_sub(JOURNAL_MAX_BYTES))
+            }
+            (CleanupActionId::CoredumpClean, _) => {
+                let old = files_older_than(Path::new(COREDUMP_DIR), COREDUMP_MAX_AGE).ok()?;
+                old.iter().map(|path| allocated_size(path)).sum()
+            }
+            // Ces outils ne purgent qu'une partie du répertoire mesuré, sans l'annoncer.
+            (CleanupActionId::CargoGc, _) => None,
+            (CleanupActionId::AurCachePurge, Operation::Commands(commands))
+                if commands[0].program == "yay" =>
+            {
+                None
+            }
+            _ => self
+                .known_size
+                .or_else(|| self.measured.as_deref().and_then(allocated_size)),
+        }
+    }
+
+    pub fn moves_to_trash(&self) -> bool {
+        matches!(self.operation, Operation::MoveToTrash(_))
     }
 
     /// Détails affichés en simulation, complétés par le mode à blanc de l'outil s'il existe.
@@ -395,20 +419,26 @@ impl ActionPlan {
         if let Some(blocker) = &self.blocker {
             bail!("{blocker}");
         }
-        let before = self.measured.as_deref().map(allocated_size);
+        let before = self.measured.as_deref().and_then(allocated_size);
         let (success, message) = self.run_operation()?;
-        if matches!(self.operation, Operation::MoveToTrash(_)) {
-            let size = format_bytes(before.unwrap_or_default());
-            return Ok(Outcome {
-                success,
-                bytes_freed: 0,
-                message: format!("{message} ({size} récupérables au vidage)"),
-            });
-        }
-        let bytes_freed = match (before, &self.measured) {
-            (Some(before), Some(dir)) => before.saturating_sub(allocated_size(dir)),
-            _ if success => self.known_size,
-            _ => 0,
+        let bytes_freed = match self.id {
+            _ if self.moves_to_trash() => Some(0),
+            CleanupActionId::Qcow2Compact | CleanupActionId::RestartProcessInfo => Some(0),
+            CleanupActionId::DockerPrune | CleanupActionId::PodmanPrune => {
+                parse_reclaimed_space(&message)
+            }
+            _ => match (before, &self.measured) {
+                (Some(before), Some(dir)) => {
+                    allocated_size(dir).map(|after| before.saturating_sub(after))
+                }
+                _ => self.known_size.filter(|_| success),
+            },
+        };
+        let message = match before {
+            Some(size) if self.moves_to_trash() => {
+                format!("{message} ({} récupérables au vidage)", format_bytes(size))
+            }
+            _ => message,
         };
         Ok(Outcome {
             success,
@@ -457,26 +487,67 @@ fn run_all(commands: &[CommandSpec]) -> Result<(bool, String)> {
 
 /// Supprime les fichiers réguliers de `dir` plus vieux que `max_age` ; retourne leur nombre.
 fn purge_older_than(dir: &Path, max_age: Duration) -> Result<usize> {
+    let old = files_older_than(dir, max_age)?;
+    for path in &old {
+        remove_any(path)?;
+    }
+    Ok(old.len())
+}
+
+fn files_older_than(dir: &Path, max_age: Duration) -> Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(err).with_context(|| format!("lecture de {}", dir.display())),
     };
     let cutoff = SystemTime::now() - max_age;
-    let mut removed = 0;
+    let mut old = Vec::new();
     for entry in entries {
         let path = entry?.path();
         let meta = fs::symlink_metadata(&path)?;
         if meta.is_file() && meta.modified()? < cutoff {
-            remove_any(&path)?;
-            removed += 1;
+            old.push(path);
         }
     }
-    Ok(removed)
+    Ok(old)
 }
 
-fn allocated_size(path: &Path) -> u64 {
-    measure_dir_fs(path).0
+/// Taille allouée de `path`, ou `None` si une partie est illisible.
+fn allocated_size(path: &Path) -> Option<u64> {
+    let (allocated, _, denied) = measure_dir_fs(path);
+    (!denied).then_some(allocated)
+}
+
+/// Taille réelle des paquets que `commands` supprimeraient, obtenue par leur mode à blanc.
+fn paccache_candidates_size(commands: &[CommandSpec]) -> Option<u64> {
+    let runner = SystemCommandRunner::with_timeout(PACCACHE_TIMEOUT);
+    let mut candidates = HashSet::new();
+    for command in commands {
+        let removal = command.args[0].to_str()?;
+        let out = runner
+            .run(command.program, &[&removal.replacen("-r", "-dvv", 1)])
+            .ok()
+            .filter(CommandOutput::success)?;
+        candidates.extend(parse_paccache_candidates(&out.stdout));
+    }
+    candidates.iter().map(|path| allocated_size(path)).sum()
+}
+
+/// Chemins listés par `paccache -dvv`, un par ligne.
+fn parse_paccache_candidates(output: &str) -> impl Iterator<Item = PathBuf> {
+    output
+        .lines()
+        .filter(|line| line.starts_with('/'))
+        .map(PathBuf::from)
+}
+
+/// Lit `Total reclaimed space: 1.2GB`, dernière ligne de `docker|podman system prune`.
+fn parse_reclaimed_space(output: &str) -> Option<u64> {
+    output
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix("Total reclaimed space:"))
+        .and_then(|size| parse_size(size.trim()))
 }
 
 fn home_dir() -> Result<PathBuf> {
@@ -490,15 +561,18 @@ fn tool_in_path(program: &str) -> bool {
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
-fn package_of(program: &str) -> Option<&'static str> {
+fn install_hint(program: &str) -> &'static str {
     match program {
-        "paccache" => Some("pacman-contrib"),
-        "snapper" => Some("snapper"),
-        "docker" => Some("docker"),
-        "podman" => Some("podman"),
-        "flatpak" => Some("flatpak"),
-        "qemu-img" => Some("qemu-img"),
-        _ => None,
+        "paccache" => " : installez le paquet 'pacman-contrib' (sudo pacman -S pacman-contrib)",
+        "snapper" => " : installez le paquet 'snapper' (sudo pacman -S snapper)",
+        "docker" => " : installez le paquet 'docker' (sudo pacman -S docker)",
+        "podman" => " : installez le paquet 'podman' (sudo pacman -S podman)",
+        "flatpak" => " : installez le paquet 'flatpak' (sudo pacman -S flatpak)",
+        "qemu-img" => " : installez le paquet 'qemu-img' (sudo pacman -S qemu-img)",
+        "cargo-cache" => {
+            " : Cargo purge lui-même son cache depuis la version 1.88. Pour une purge manuelle : cargo install cargo-cache"
+        }
+        _ => " dans PATH",
     }
 }
 
@@ -582,6 +656,17 @@ mod tests {
 
         assert_eq!(purge_older_than(tmp.path(), COREDUMP_MAX_AGE).unwrap(), 1);
         assert!(!old.exists() && recent.exists());
+    }
+
+    #[test]
+    fn tool_outputs_are_parsed() {
+        let docker = "Deleted Images:\nsha256:ab\n\nTotal reclaimed space: 1.5GB";
+        assert_eq!(parse_reclaimed_space(docker), Some(1_500_000_000));
+        assert_eq!(parse_reclaimed_space("Total reclaimed space: 0B"), Some(0));
+        assert_eq!(parse_reclaimed_space("erreur"), None);
+
+        let paccache = "==> Candidate packages:\n/c/a-1-1-any.pkg.tar.zst\n/c/a-2-1-any.pkg.tar.zst\n\n==> finished dry run: 2 candidates";
+        assert_eq!(parse_paccache_candidates(paccache).count(), 2);
     }
 
     #[test]

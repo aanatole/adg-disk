@@ -2,6 +2,30 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.2.0] - 2026-12-24
+
+### Ajouté
+
+- `cendre scan --json` et `cendre scan --exclude CHEMIN` (répétable, incompatible avec `--save`).
+- Codes de sortie documentés dans `cendre --help`.
+- La couche d'attribution est affichée dans la croissance par programme.
+
+### Corrigé
+
+- Les gains ne sont plus des fractions forfaitaires : ils sont mesurés, lus dans la sortie de l'outil, ou affichés « inconnu ».
+- Deux propriétaires de même nom dans des couches différentes ne s'écrasent plus dans l'historique.
+- Une commande de mesure à la sortie volumineuse ne se bloque plus, et un délai dépassé est signalé dans les notes de la source.
+- Un chemin contenant simplement « code » ou « chrome » n'est plus bloqué quand l'application tourne.
+- `cendre … | head` se termine sans erreur interne.
+
+### Modifié
+
+- L'historique est limité à une trentaine de scans par racine, répartis sur un an. **Les scans plus anciens sont supprimés au premier enregistrement.**
+- L'historique des versions 0.1 est migré à la première ouverture ; la version 0.1 ne verra plus les propriétaires migrés.
+- `cargo_gc` exige `cargo-cache` et rappelle que Cargo purge son cache depuis la version 1.88.
+- `cendre growth` et `cendre programs --cached` retournent le code 1 quand les données manquent.
+- Dans le JSON du helper et du journal d'audit, `bytes_freed` et `estimated_bytes` peuvent être `null`.
+
 ## [0.1.7] - 2026-12-23
 
 ### Sécurité
@@ -33,4 +57,5 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon 
 
 Voir les [versions publiées](https://github.com/hdg-zero/Cendre/releases).
 
+[0.2.0]: https://github.com/hdg-zero/Cendre/compare/v0.1.7...v0.2.0
 [0.1.7]: https://github.com/hdg-zero/Cendre/compare/v0.1.6...v0.1.7

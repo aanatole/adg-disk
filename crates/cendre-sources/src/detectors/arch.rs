@@ -122,7 +122,7 @@ impl SourceDetector for PacmanOrphansDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detectors::SystemCommandRunner;
+    use crate::command::SystemCommandRunner;
     use crate::pacman::PacmanDb;
     use std::fs;
 
@@ -153,7 +153,7 @@ mod tests {
         fs::write(pacman_dir.join("orphan-1.0-1/files"), "%FILES%\n").unwrap();
 
         let db = PacmanDb::load_from(&pacman_dir);
-        let runner = SystemCommandRunner;
+        let runner = SystemCommandRunner::default();
         let ctx = DetectorContext {
             root,
             home,
