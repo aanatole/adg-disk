@@ -151,6 +151,7 @@ pub fn draw_tree_view(
         card_frame()
             .inner_margin(Margin::same(10))
             .show(&mut cols[0], |ui| {
+                ui.set_width(ui.available_width());
                 ui.set_min_height((panel_height - 22.0).max(260.0));
                 ui.horizontal(|ui| {
                     ui.label(

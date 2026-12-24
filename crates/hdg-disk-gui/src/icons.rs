@@ -28,11 +28,14 @@ pub enum Icon {
     ChevronRight,
     Close,
     Copy,
+    Drive,
+    Eject,
+    Lock,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 19] = [
+    pub const ALL: [Icon; 22] = [
         Icon::Sources,
         Icon::Programs,
         Icon::Tree,
@@ -52,6 +55,9 @@ impl Icon {
         Icon::ChevronRight,
         Icon::Close,
         Icon::Copy,
+        Icon::Drive,
+        Icon::Eject,
+        Icon::Lock,
     ];
 }
 
@@ -298,6 +304,31 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([p(0.24, 0.24), p(0.76, 0.76)], stroke);
             painter.line_segment([p(0.76, 0.24), p(0.24, 0.76)], stroke);
         }
+        Icon::Drive => {
+            // Boîtier de disque avec voyant
+            let body = Rect::from_min_max(p(0.12, 0.26), p(0.88, 0.76));
+            painter.rect_stroke(body, CornerRadius::same(3), stroke, StrokeKind::Middle);
+            painter.line_segment([p(0.12, 0.54), p(0.88, 0.54)], stroke);
+            painter.circle_filled(p(0.73, 0.65), (w * 0.7).max(1.1), color);
+        }
+        Icon::Eject => {
+            let arrow = vec![p(0.50, 0.20), p(0.82, 0.58), p(0.18, 0.58)];
+            painter.add(Shape::closed_line(arrow, stroke));
+            painter.line_segment([p(0.18, 0.78), p(0.82, 0.78)], stroke);
+        }
+        Icon::Lock => {
+            let body = Rect::from_min_max(p(0.22, 0.46), p(0.78, 0.84));
+            painter.rect_stroke(body, CornerRadius::same(2), stroke, StrokeKind::Middle);
+            let shackle = vec![
+                p(0.33, 0.46),
+                p(0.33, 0.30),
+                p(0.42, 0.18),
+                p(0.58, 0.18),
+                p(0.67, 0.30),
+                p(0.67, 0.46),
+            ];
+            painter.add(Shape::line(shackle, stroke));
+        }
         Icon::Copy => {
             let back = Rect::from_min_max(p(0.36, 0.16), p(0.84, 0.66));
             painter.rect_stroke(back, CornerRadius::same(2), stroke, StrokeKind::Middle);
@@ -314,6 +345,6 @@ mod tests {
 
     #[test]
     fn all_icons_defined() {
-        assert_eq!(Icon::ALL.len(), 19);
+        assert_eq!(Icon::ALL.len(), 22);
     }
 }

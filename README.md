@@ -4,7 +4,7 @@
 
 # hdg-disk
 
-**Analyseur de stockage natif pour Arch Linux**  
+**Gestionnaire de stockage natif pour Arch Linux**  
 *Qu'est-ce qui remplit mon disque — et à quel programme cela appartient-il ?*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/hdg-zero/hdg-disk/ci.yml?branch=main&style=flat-square&label=CI&labelColor=000000&color=8297a6)](https://github.com/hdg-zero/hdg-disk/actions/workflows/ci.yml)
@@ -13,7 +13,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2024-8297a6?style=flat-square&labelColor=000000&logo=rust&logoColor=white)
 ![Licence](https://img.shields.io/badge/Licence-MIT%20%2F%20Apache--2.0-8297a6?style=flat-square&labelColor=000000)
 
-**[Documentation interactive](https://hdg-zero.github.io/hdg-disk/)** · [Télécharger](#-téléchargement--installation) · [Vue d'ensemble](#-pourquoi-hdg-disk-) · [Attribution](#-attribution-en-5-couches) · [CLI](#-utilisation-cli) · [GUI](#-interface-graphique-hdg-disk-gui) · [Sécurité](#-nettoyage-sûr--services)
+**[Documentation interactive](https://hdg-zero.github.io/hdg-disk/)** · [Télécharger](#-téléchargement--installation) · [Vue d'ensemble](#-pourquoi-hdg-disk-) · [Attribution](#-attribution-en-5-couches) · [CLI](#-utilisation-cli) · [GUI](#-interface-graphique-hdg-disk-gui) · [Volumes](#-volumes--santé-des-disques) · [Sécurité](#-nettoyage-sûr--services)
 
 <img src="docs/images/arborescence.png" alt="Onglet Arborescence : contenu de /usr et treemap synchronisée" width="900" />
 
@@ -23,7 +23,7 @@
 
 ## ⚡ Aperçu rapide
 
-Les analyseurs classiques (`ncdu`, `dua`, `gdu`, `baobab`) répondent à *« quel dossier est gros ? »*. **hdg-disk** répond en quelques secondes à *« quel programme ou poste Arch en est propriétaire, qu'est-ce qui a grossi depuis hier, et comment nettoyer sans risque ? »*.
+Les analyseurs classiques (`ncdu`, `dua`, `gdu`, `baobab`) répondent à *« quel dossier est gros ? »*. **hdg-disk** répond en quelques secondes à *« quel programme ou poste Arch en est propriétaire, qu'est-ce qui a grossi depuis hier, et comment nettoyer sans risque ? »*. Il monte et éjecte aussi les volumes, et surveille la santé des disques.
 
 ```text
 $ hdg-disk scan /usr --top 5
@@ -101,6 +101,7 @@ cargo build --release --locked --workspace
 | **15+ détecteurs Arch** | `*/target/` Cargo, `~/.cargo`/`~/.rustup`, `/var/cache/pacman/pkg`, builds AUR (`paru`/`yay`), paquets orphelins, `journald`, `coredump` par binaire, navigateurs, Flatpak OSTree, Docker (socket), Podman, snapshots btrfs (`qgroups` exclusifs), VM `qcow2`, corbeille, `npm`/`pip`/`uv`/`sccache`/`blender`/`godot`. |
 | **Instantanés & Croissance** | Rechargement instantané en **< 300 ms** au lancement (`postcard` + `zstd`), puis historique transactionnel `redb` pour voir **ce qui a grossi** entre deux scans, avec rétention automatique sur un an. |
 | **Nettoyage sûr** | Simulation à blanc par défaut, exécution de la commande exacte affichée, blocage des fichiers système et des paquets pacman, corbeille FreeDesktop par défaut et journal d'audit. |
+| **Volumes et santé** | Montage, déverrouillage LUKS, éjection et santé SMART/NVMe par UDisks2, sans privilège supplémentaire ; si un volume est occupé, les programmes qui le retiennent sont nommés. |
 | **Surveillance en direct** | Débits `cgroups v2` (`io.stat`), `/proc/<pid>/io` et démon `fanotify` optionnel pour attraper les processus qui écrivent *maintenant*. |
 
 > [!NOTE]
@@ -134,8 +135,13 @@ flowchart LR
         CORE["hdg-disk-core\nstatx • arbre arène • ncdu"]
         SRC["hdg-disk-sources\npacman • 15 détecteurs • cleanup"]
         IDX["hdg-disk-index\nzstd • redb"]
-        CLI --> CORE & SRC & IDX
-        GUI --> CORE & SRC & IDX
+        VOL["hdg-disk-volumes\ndisques • montage • SMART"]
+        CLI --> CORE & SRC & IDX & VOL
+        GUI --> CORE & SRC & IDX & VOL
+    end
+
+    subgraph System["Service du système (root)"]
+        UDISKS["UDisks2"]
     end
 
     subgraph Root["Helper restreint (root)"]
@@ -145,6 +151,9 @@ flowchart LR
         HELPER --- POLKIT
         HELPER --- FAN
     end
+
+    VOL -- "D-Bus org.freedesktop.UDisks2" --> UDISKS
+    UDISKS --- POLKIT
 
     CLI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
     GUI -- "D-Bus io.github.hdg_zero.Disk" --> HELPER
@@ -178,6 +187,13 @@ hdg-disk open-deleted
 # Écritures en direct (cgroups v2 + /proc/<pid>/io + fanotify)
 hdg-disk live --interval 2 --count 5
 
+# Disques, volumes et santé SMART
+hdg-disk volumes
+hdg-disk mount PHOTOS                  # Par nom, UUID ou périphérique ; --read-only possible
+hdg-disk unlock /dev/sdb2              # Demande la phrase secrète, puis monte le contenu
+hdg-disk eject /dev/sdb                # Démonte et verrouille tout, puis éteint le disque
+hdg-disk health --refresh
+
 # Nettoyage sûr (toujours en simulation tant que --execute n'est pas passé)
 hdg-disk clean --list
 hdg-disk clean journal_vacuum
@@ -186,7 +202,7 @@ hdg-disk clean paccache_keep2 --keep 3 # Versions conservées par paquet (2 par 
 hdg-disk clean move_to_trash --path ~/.cache/exemple --execute
 ```
 
-`sources`, `programs`, `growth` et `open-deleted` acceptent aussi `--json`. Codes de sortie : `0` succès, `1` erreur, nettoyage en échec ou données absentes (pas d'historique, pas de cache), `2` arguments invalides.
+`sources`, `programs`, `growth`, `open-deleted`, `volumes` et `health` acceptent aussi `--json`. Codes de sortie : `0` succès, `1` erreur, nettoyage en échec, disque défaillant ou données absentes (pas d'historique, pas de cache), `2` arguments invalides.
 
 ---
 
@@ -205,6 +221,24 @@ L'interface reprend le thème « Verre noir » de [hdg-hyprland](https://github.
 | **Arborescence** | Exploration triée par taille allouée + marquage multiple style `dua`, conservé d'un scan à l'autre et traité en une seule confirmation + **Treemap squarified** interactif synchronisé. |
 | **Croissance** | Comparateur entre scans passés (par programme et par dossier) + courbe multi-séries des principaux propriétaires. |
 | **En direct** | Débits `cgroups v2` + `/proc/<pid>/io` (rafraîchis uniquement lorsque l'onglet est actif — **0 % CPU au repos**), flux `fanotify` et fichiers fantômes. |
+| **Volumes** | Une carte par disque : santé, occupation, montage, déverrouillage, éjection et analyse d'un volume en un clic. |
+
+---
+
+## 💽 Volumes & santé des disques
+
+<div align="center">
+<img src="docs/images/volumes.png" alt="Onglet Volumes, avec trois disques simulés : santé, occupation et actions" width="900" />
+</div>
+
+- **Aucun nouveau privilège** : hdg-disk passe par [UDisks2](https://storaged.org/), le service déjà utilisé par les bureaux Linux. C'est lui qui monte, et Polkit qui autorise.
+- **Temps réel** : un disque branché ou retiré apparaît sans actualisation, et rien n'est interrogé périodiquement.
+- **Système protégé** : ni démontage, ni verrouillage, ni éjection pour ce qui porte `/`, `/boot`, `/home` ou l'échange actif.
+- **Volume occupé** : le message nomme les programmes qui le retiennent. Rien n'est démonté de force.
+- **Phrase secrète** : jamais acceptée en argument de commande, et effacée de la mémoire de hdg-disk après usage.
+- **Santé** : la dernière mesure connue est affichée sans réveiller le disque. « Relire la santé » ou `--refresh` en demande une nouvelle.
+
+Partitionnement et formatage ne sont pas proposés.
 
 ---
 
@@ -238,12 +272,14 @@ sudo systemctl restart hdg-disk-helper.service
 - `crates/hdg-disk-core` : moteur `statx`/`getdents64`, arbre arène, `mountinfo`, diff, `ncdu`, `/proc/*/fd`.
 - `crates/hdg-disk-sources` : base pacman, 15 détecteurs, marqueurs, XDG, attribution 5 couches, `cgroups v2`, `cleanup`.
 - `crates/hdg-disk-index` : instantanés `zstd` + historique `redb`.
+- `crates/hdg-disk-volumes` : client UDisks2 (disques, montage, LUKS, éjection, santé).
 - `crates/hdg-disk-helper` : service D-Bus `zbus`, Polkit et démon `fanotify`.
 - `crates/hdg-disk-cli` : binaire CLI `hdg-disk`.
 - `crates/hdg-disk-gui` : binaire GUI `hdg-disk-gui`.
 - `packaging/arch/` : `PKGBUILD`, hook libalpm, unités systemd, D-Bus, Polkit, `.desktop`.
 - `scripts/bench.sh` : compare `./scripts/bench.sh /usr` avec `du -xs --block-size=1` (écart vérifié : `0.000 %`) et lance `hyperfine` vs `dua` / `gdu`.
 - `scripts/package.sh` : construit le paquet Arch et l'archive portable, comme la release.
+- `scripts/demo-volumes.sh` : lance une commande avec des disques simulés, par exemple `scripts/demo-volumes.sh cargo run -p hdg-disk-gui`.
 - `site/` : documentation interactive publiée sur GitHub Pages.
 - [CHANGELOG.md](CHANGELOG.md) : historique des versions.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : spécifications internes détaillées, risques et parades.

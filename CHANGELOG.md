@@ -2,6 +2,24 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.4.0] - 2026-12-24
+
+### Ajouté
+
+- Onglet Volumes : disques et volumes suivis en temps réel, montage, déverrouillage LUKS, éjection, et analyse d'un volume en un clic.
+- Santé des disques SMART et NVMe : température, usure, secteurs défectueux, heures de service et alertes.
+- Commandes `volumes`, `mount`, `unmount`, `unlock`, `lock`, `eject` et `health`. `health` retourne le code 1 si un disque est défaillant.
+- Un volume occupé indique quels programmes le retiennent.
+- `scripts/demo-volumes.sh` : essai de la CLI et de la GUI avec des disques simulés.
+
+### Modifié
+
+- Le paquet dépend de `udisks2`.
+
+### Corrigé
+
+- La liste de l'Arborescence garde sa largeur quand le dossier est vide.
+
 ## [0.3.1] - 2026-12-24
 
 ### Ajouté
@@ -88,6 +106,7 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon 
 
 Voir les [versions publiées](https://github.com/hdg-zero/hdg-disk/releases).
 
+[0.4.0]: https://github.com/hdg-zero/hdg-disk/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/hdg-zero/hdg-disk/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hdg-zero/hdg-disk/compare/ab1fc84...v0.3.0
 [0.2.0]: https://github.com/hdg-zero/hdg-disk/compare/v0.1.7...ab1fc84
