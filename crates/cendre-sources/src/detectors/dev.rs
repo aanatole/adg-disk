@@ -143,7 +143,7 @@ impl SourceDetector for CargoRustupCacheDetector {
             "cargo / rustup",
             SourceCategory::Dev,
             &candidates,
-            Some("cargo clean gc / rustup toolchain uninstall"),
+            Some("automatique depuis Cargo 1.88 / rustup toolchain uninstall"),
             Some("cargo_gc"),
             ctx,
         )
@@ -243,7 +243,7 @@ pub(crate) fn collect_paths_finding(
 mod tests {
     use super::*;
     use crate::PacmanDb;
-    use crate::detectors::SystemCommandRunner;
+    use crate::command::SystemCommandRunner;
     use std::io::Write;
 
     #[test]
@@ -270,7 +270,7 @@ mod tests {
         fs::write(sccache.join("obj.bin"), vec![3u8; 8 * 1024]).unwrap();
 
         let db = PacmanDb::default();
-        let runner = SystemCommandRunner;
+        let runner = SystemCommandRunner::default();
         let ctx = DetectorContext {
             root: tmp.path().to_path_buf(),
             home,

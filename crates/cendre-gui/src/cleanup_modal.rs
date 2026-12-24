@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
 
-use cendre_core::format_bytes;
+use cendre_core::format_optional_bytes;
 use cendre_helper::{HelperClient, execute_via_pkexec};
 use cendre_index::{IndexPaths, load_pacman_db_smart};
 use cendre_sources::{
@@ -367,7 +367,12 @@ impl CleanupModal {
         let Some(first) = runnable.first() else {
             return;
         };
-        let estimated = runnable.iter().map(|sim| sim.estimated_bytes).sum();
+        let estimated: Option<u64> = runnable.iter().map(|sim| sim.estimated_bytes).sum();
+        let gain_label = if first.moves_to_trash {
+            "Récupérable au vidage"
+        } else {
+            "Gain estimé"
+        };
         let reversible = runnable.iter().all(|sim| sim.reversible);
 
         ui.horizontal_wrapped(|ui| {
@@ -379,7 +384,7 @@ impl CleanupModal {
             pill_badge(ui, first.safety.label_fr(), safety_color);
             pill_badge(
                 ui,
-                &format!("Gain estimé : {}", format_bytes(estimated)),
+                &format!("{gain_label} : {}", format_optional_bytes(estimated)),
                 ACCENT_EMBER,
             );
             if reversible {
@@ -610,7 +615,7 @@ mod tests {
         ExecutionResult {
             action_id: "move_to_trash".into(),
             exact_command: String::new(),
-            bytes_freed: 1,
+            bytes_freed: Some(1),
             success,
             message: "message".into(),
             audit_warning: None,

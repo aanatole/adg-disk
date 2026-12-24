@@ -326,7 +326,8 @@ pub fn attribute_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detectors::{DetectorContext, SystemCommandRunner, run_all_detectors};
+    use crate::command::SystemCommandRunner;
+    use crate::detectors::{DetectorContext, run_all_detectors};
     use cendre_core::{ScanOptions, scan};
     use std::fs;
 
@@ -391,7 +392,7 @@ mod tests {
 
         let db = PacmanDb::load_from(&pacman_dir);
         let mut tree = scan(&ScanOptions::new(root.clone()), None).unwrap();
-        let runner = SystemCommandRunner;
+        let runner = SystemCommandRunner::default();
         let ctx = DetectorContext {
             root: root.clone(),
             home: home.clone(),

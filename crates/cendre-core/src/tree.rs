@@ -92,7 +92,6 @@ pub struct ScanError {
 /// Résumé d'un répertoire à une profondeur donnée.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirSummary {
-    pub node_id: NodeId,
     pub path: String,
     pub allocated_bytes: u64,
     pub apparent_bytes: u64,
@@ -354,7 +353,6 @@ impl ScanTree {
             if node.kind == FileKind::Directory {
                 if id != NodeId::ROOT {
                     dirs.push(DirSummary {
-                        node_id: id,
                         path: self.node_path(id).to_string_lossy().into_owned(),
                         allocated_bytes: node.allocated_bytes,
                         apparent_bytes: node.apparent_bytes,

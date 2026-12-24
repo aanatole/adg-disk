@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use cendre_core::{Confidence, scan_open_deleted};
+use cendre_core::{Confidence, parse_size, scan_open_deleted};
 
 use super::{DetectorContext, SourceCategory, SourceDetailItem, SourceDetector, SourceFinding};
 
@@ -24,13 +24,17 @@ impl SourceDetector for SystemdJournalDetector {
             (0, 0, false)
         };
 
-        if let Some(out) = ctx.runner.run("journalctl", &["--disk-usage"])
-            && out.success()
-            && let Some(parsed) = parse_journalctl_disk_usage(&out.stdout)
-            && parsed > alloc
-        {
-            alloc = parsed;
-            app = parsed;
+        let mut query_issue = None;
+        match ctx.query("journalctl", &["--disk-usage"]) {
+            Ok(out) => {
+                if let Some(parsed) = parse_journalctl_disk_usage(&out.stdout)
+                    && parsed > alloc
+                {
+                    alloc = parsed;
+                    app = parsed;
+                }
+            }
+            Err(issue) => query_issue = issue,
         }
 
         if alloc == 0 && !denied {
@@ -59,9 +63,9 @@ impl SourceDetector for SystemdJournalDetector {
             action_id: Some("journal_vacuum".to_string()),
             confidence: Confidence::Certain,
             requires_root: true,
-            notes: Some(
-                "Plafond durable via SystemMaxUse= dans /etc/systemd/journald.conf".to_string(),
-            ),
+            notes: Some(query_issue.unwrap_or_else(|| {
+                "Plafond durable via SystemMaxUse= dans /etc/systemd/journald.conf".to_string()
+            })),
         })
     }
 }
@@ -71,28 +75,7 @@ pub fn parse_journalctl_disk_usage(output: &str) -> Option<u64> {
     let idx = output.find("take up ")?;
     let rest = &output[idx + "take up ".len()..];
     let token = rest.split_whitespace().next()?;
-    parse_human_size(token)
-}
-
-fn parse_human_size(token: &str) -> Option<u64> {
-    let t = token.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let split = t
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(t.len());
-    let num: f64 = t[..split].parse().ok()?;
-    let unit = t[split..].to_ascii_uppercase();
-    let mult = match unit.as_str() {
-        "" | "B" => 1.0,
-        "K" | "KB" | "KIB" => 1024.0,
-        "M" | "MB" | "MIB" => 1024.0 * 1024.0,
-        "G" | "GB" | "GIB" => 1024.0 * 1024.0 * 1024.0,
-        "T" | "TB" | "TIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        _ => return None,
-    };
-    Some((num * mult) as u64)
+    parse_size(token)
 }
 
 /// 7. Coredumps systemd (`/var/lib/systemd/coredump`), regroupés par binaire fautif.
@@ -242,13 +225,10 @@ impl SourceDetector for BtrfsSnapshotsDetector {
         let mut items = Vec::new();
         let mut total_exclusive = 0u64;
         let mut total_referenced = 0u64;
-        let mut quotas_disabled = false;
-
-        if let Some(out) = ctx.runner.run(
-            "btrfs",
-            &["qgroup", "show", "--raw", ctx.root.to_str().unwrap_or("/")],
-        ) {
-            if out.success() {
+        let mut query_issue = None;
+        let root = ctx.root.to_string_lossy();
+        match ctx.query("btrfs", &["qgroup", "show", "--raw", &root]) {
+            Ok(out) => {
                 for q in parse_btrfs_qgroup_show(&out.stdout) {
                     if q.qgroupid.starts_with("0/") {
                         total_exclusive = total_exclusive.saturating_add(q.exclusive);
@@ -261,12 +241,10 @@ impl SourceDetector for BtrfsSnapshotsDetector {
                         });
                     }
                 }
-            } else {
-                quotas_disabled = true;
             }
-        } else {
-            quotas_disabled = true;
+            Err(issue) => query_issue = issue,
         }
+        let measured_by_qgroups = !items.is_empty();
 
         let paths: Vec<PathBuf> = existing_paths.iter().map(|(_, p)| p.clone()).collect();
         if items.is_empty() {
@@ -296,14 +274,14 @@ impl SourceDetector for BtrfsSnapshotsDetector {
             action_id: Some("snapper_delete_old".to_string()),
             confidence: Confidence::Certain,
             requires_root: true,
-            notes: if quotas_disabled {
-                Some(
-                    "Quotas btrfs désactivés : taille exclusive exacte indisponible sans `btrfs quota enable` ou `btrfs filesystem du`"
-                        .to_string(),
-                )
+            notes: Some(if measured_by_qgroups {
+                "Taille exclusive mesurée par qgroups btrfs".to_string()
             } else {
-                Some("Taille exclusive mesurée par qgroups btrfs".to_string())
-            },
+                let reason = query_issue.map_or(String::new(), |issue| format!(" ({issue})"));
+                format!(
+                    "Taille exclusive indisponible{reason} : droits root et `btrfs quota enable` nécessaires, ou `btrfs filesystem du`"
+                )
+            }),
         })
     }
 }
@@ -365,19 +343,19 @@ impl SourceDetector for OpenDeletedDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detectors::{CommandOutput, CommandRunner};
+    use crate::command::{CommandError, CommandOutput, CommandRunner};
 
     struct MockRunner;
     impl CommandRunner for MockRunner {
-        fn run(&self, program: &str, _args: &[&str]) -> Option<CommandOutput> {
+        fn run(&self, program: &str, _args: &[&str]) -> Result<CommandOutput, CommandError> {
             match program {
-                "journalctl" => Some(CommandOutput {
+                "journalctl" => Ok(CommandOutput {
                     status_code: 0,
                     stdout: "Archived and active journals take up 1.5G in the file system.\n"
                         .to_string(),
                     stderr: String::new(),
                 }),
-                "btrfs" => Some(CommandOutput {
+                "btrfs" => Ok(CommandOutput {
                     status_code: 0,
                     stdout: "\
 qgroupid         rfer         excl
@@ -388,7 +366,7 @@ qgroupid         rfer         excl
                     .to_string(),
                     stderr: String::new(),
                 }),
-                _ => None,
+                _ => Err(CommandError::NotFound),
             }
         }
     }

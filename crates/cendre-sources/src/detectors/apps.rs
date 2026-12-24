@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cendre_core::{Confidence, NodeId};
+use cendre_core::{Confidence, NodeId, parse_size};
 
 use super::dev::collect_paths_finding;
 use super::{DetectorContext, SourceCategory, SourceDetailItem, SourceDetector, SourceFinding};
@@ -153,16 +153,18 @@ impl SourceDetector for DockerDetector {
             items = parsed_items;
         }
 
+        let mut query_issue = None;
         // 2. Repli via `docker system df --format '{{json .}}'`
-        if items.is_empty()
-            && let Some(out) = ctx
-                .runner
-                .run("docker", &["system", "df", "--format", "{{json .}}"])
-            && out.success()
-            && let Some((sum, parsed_items)) = parse_container_df_lines(&out.stdout)
-        {
-            total_bytes = sum;
-            items = parsed_items;
+        if items.is_empty() {
+            match ctx.query("docker", &["system", "df", "--format", "{{json .}}"]) {
+                Ok(out) => {
+                    if let Some((sum, parsed_items)) = parse_container_df_lines(&out.stdout) {
+                        total_bytes = sum;
+                        items = parsed_items;
+                    }
+                }
+                Err(issue) => query_issue = issue,
+            }
         }
 
         // 3. Repli lecture disque.
@@ -205,7 +207,7 @@ impl SourceDetector for DockerDetector {
             notes: if denied {
                 Some("Accès complet via root ou groupe docker".to_string())
             } else {
-                None
+                query_issue
             },
         })
     }
@@ -297,7 +299,7 @@ fn parse_container_df_lines(stdout: &str) -> Option<(u64, Vec<SourceDetailItem>)
             .and_then(|v| v.as_str())
             .unwrap_or("Conteneurs");
         let size_str = obj.get("Size").and_then(|v| v.as_str()).unwrap_or("0B");
-        let bytes = parse_si_or_iec_size(size_str).unwrap_or(0);
+        let bytes = parse_size(size_str).unwrap_or(0);
         total = total.saturating_add(bytes);
         items.push(SourceDetailItem {
             label: kind.to_string(),
@@ -313,26 +315,6 @@ fn parse_container_df_lines(stdout: &str) -> Option<(u64, Vec<SourceDetailItem>)
     }
 }
 
-fn parse_si_or_iec_size(raw: &str) -> Option<u64> {
-    let s = raw.trim();
-    let split = s
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(s.len());
-    let num: f64 = s[..split].parse().ok()?;
-    let unit = s[split..].trim().to_ascii_uppercase();
-    let mult = match unit.as_str() {
-        "" | "B" => 1.0,
-        "KB" | "K" => 1_000.0,
-        "KIB" => 1024.0,
-        "MB" | "M" => 1_000_000.0,
-        "MIB" => 1024.0 * 1024.0,
-        "GB" | "G" => 1_000_000_000.0,
-        "GIB" => 1024.0 * 1024.0 * 1024.0,
-        _ => return None,
-    };
-    Some((num * mult) as u64)
-}
-
 /// 11. Podman (`~/.local/share/containers/storage`).
 pub struct PodmanDetector;
 
@@ -346,14 +328,15 @@ impl SourceDetector for PodmanDetector {
         let mut items = Vec::new();
         let mut total = 0u64;
 
-        if let Some(out) = ctx
-            .runner
-            .run("podman", &["system", "df", "--format", "{{json .}}"])
-            && out.success()
-            && let Some((sum, parsed)) = parse_container_df_lines(&out.stdout)
-        {
-            total = sum;
-            items = parsed;
+        let mut query_issue = None;
+        match ctx.query("podman", &["system", "df", "--format", "{{json .}}"]) {
+            Ok(out) => {
+                if let Some((sum, parsed)) = parse_container_df_lines(&out.stdout) {
+                    total = sum;
+                    items = parsed;
+                }
+            }
+            Err(issue) => query_issue = issue,
         }
 
         if items.is_empty() && storage.exists() {
@@ -390,7 +373,7 @@ impl SourceDetector for PodmanDetector {
             action_id: Some("podman_prune".to_string()),
             confidence: Confidence::Certain,
             requires_root: false,
-            notes: None,
+            notes: query_issue,
         })
     }
 }
@@ -522,26 +505,26 @@ impl SourceDetector for TrashDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::detectors::{CommandOutput, CommandRunner};
+    use crate::command::{CommandError, CommandOutput, CommandRunner};
     use crate::pacman::PacmanDb;
 
     struct MockContainerRunner;
     impl CommandRunner for MockContainerRunner {
-        fn run(&self, program: &str, _args: &[&str]) -> Option<CommandOutput> {
+        fn run(&self, program: &str, _args: &[&str]) -> Result<CommandOutput, CommandError> {
             match program {
-                "docker" => Some(CommandOutput {
+                "docker" => Ok(CommandOutput {
                     status_code: 0,
                     stdout: r#"{"Type":"Images","Size":"2.5GB"}
 {"Type":"Build Cache","Size":"500MB"}"#
                         .to_string(),
                     stderr: String::new(),
                 }),
-                "podman" => Some(CommandOutput {
+                "podman" => Ok(CommandOutput {
                     status_code: 0,
                     stdout: r#"{"Type":"Images","Size":"1GiB"}"#.to_string(),
                     stderr: String::new(),
                 }),
-                _ => None,
+                _ => Err(CommandError::NotFound),
             }
         }
     }

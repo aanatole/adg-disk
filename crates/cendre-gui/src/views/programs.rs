@@ -28,7 +28,7 @@ pub struct ProgramsViewState {
     pub alias_key_input: String,
     pub alias_owner_input: String,
     pub alias_status: Option<String>,
-    pub growth_by_owner: HashMap<String, i64>,
+    pub growth_by_owner: HashMap<(OwnerLayer, String), i64>,
 }
 
 const LAYERS: [(OwnerLayer, &str); 6] = [
@@ -410,7 +410,8 @@ fn draw_programs_table(
                             .strong()
                             .color(TEXT_PRIMARY),
                     );
-                    if let Some(&delta) = state.growth_by_owner.get(&prog.name)
+                    if let Some(&delta) =
+                        state.growth_by_owner.get(&(prog.layer, prog.name.clone()))
                         && delta != 0
                     {
                         let col = if delta > 0 { DANGER_RED } else { OK_GREEN };
@@ -478,7 +479,7 @@ fn draw_program_inspector(
                     metric_pair(&mut cols[0], "Apparent", &format_bytes(prog.apparent_bytes));
                     metric_pair(&mut cols[1], "Entrées", &prog.entry_count.to_string());
                 });
-                if let Some(&delta) = state.growth_by_owner.get(&prog.name)
+                if let Some(&delta) = state.growth_by_owner.get(&(prog.layer, prog.name.clone()))
                     && delta != 0
                 {
                     ui.add_space(6.0);

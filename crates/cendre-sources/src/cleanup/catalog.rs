@@ -174,8 +174,8 @@ pub fn list_catalog() -> Vec<CleanupActionSpec> {
         CleanupActionSpec {
             id: CleanupActionId::CargoGc,
             id_str: "cargo_gc".into(),
-            title: "GC du cache global Cargo".into(),
-            description: "Nettoie ~/.cargo/registry via cargo cache/gc".into(),
+            title: "Purger le cache global Cargo".into(),
+            description: "Exécute cargo-cache s'il est installé ; inutile depuis Cargo 1.88, qui purge son cache seul".into(),
             safety: SafetyLevel::Safe,
             reversible: false,
             requires_root: false,

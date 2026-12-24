@@ -5,7 +5,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use cendre_core::{NodeId, ScanOptions, ScanProgress, ScanTree, format_bytes, scan};
+use cendre_core::{
+    NodeId, ScanOptions, ScanProgress, ScanTree, format_bytes, format_optional_bytes, scan,
+};
 use cendre_helper::{HelperClient, load_observed_creators};
 use cendre_index::{
     HistoryStore, IndexPaths, load_attribution_cache, load_pacman_db_smart, load_snapshot,
@@ -62,7 +64,7 @@ pub struct CendreApp {
     attribution: Option<AttributionReport>,
     pacman_db: Arc<PacmanDb>,
     last_error: Option<String>,
-    last_cleanup_notice: Option<(String, u64)>,
+    last_cleanup_notice: Option<(String, Option<u64>)>,
     scan_handle: Option<ScanHandle>,
     index_paths: IndexPaths,
     helper_available: bool,
@@ -154,7 +156,7 @@ impl CendreApp {
                     self.programs_state.growth_by_owner = sum
                         .owner_diffs
                         .iter()
-                        .map(|d| (d.owner.clone(), d.delta_allocated))
+                        .filter_map(|d| Some(((d.layer?, d.owner.clone()), d.delta_allocated)))
                         .collect();
                     self.growth_state.summary = Some(sum);
                 }
@@ -178,7 +180,7 @@ impl CendreApp {
         std::thread::spawn(move || {
             let opts = ScanOptions::new(path.clone());
             let pacman = Arc::new(load_pacman_db_smart(&idx_paths));
-            let runner = SystemCommandRunner;
+            let runner = SystemCommandRunner::default();
             let res = scan(&opts, Some(&progress_bg));
             match res {
                 Ok(mut tree) => {
@@ -200,7 +202,7 @@ impl CendreApp {
                             &report,
                             &idx_paths.attribution_path_for(&tree.root_path),
                         );
-                        if let Ok(history) = HistoryStore::open(&idx_paths.history_db_path) {
+                        if let Ok(mut history) = HistoryStore::open(&idx_paths.history_db_path) {
                             let _ = history.record_scan(&tree, &report, 4);
                         }
                     }
@@ -247,7 +249,9 @@ impl CendreApp {
         for (req, res) in completed {
             match &req.path {
                 Some(path) => self.forget_path(path),
-                None => self.reduce_findings(&req.action_id, res.bytes_freed),
+                None => {
+                    self.reduce_findings(&req.action_id, res.bytes_freed.unwrap_or_default());
+                }
             }
         }
 
@@ -608,7 +612,7 @@ impl CendreApp {
                             ui.label(
                                 RichText::new(format!(
                                     "{} — {}",
-                                    format_bytes(entry.bytes_freed),
+                                    format_optional_bytes(entry.bytes_freed),
                                     entry.message
                                 ))
                                 .small()
@@ -765,8 +769,8 @@ impl eframe::App for CendreApp {
                                 ui.colored_label(
                                     OK_GREEN,
                                     format!(
-                                        "Nettoyage terminé ({} libérés) : {msg}",
-                                        format_bytes(freed)
+                                        "Nettoyage terminé (espace libéré : {}) : {msg}",
+                                        format_optional_bytes(freed)
                                     ),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -152,6 +152,11 @@ pub fn draw_growth_view(ui: &mut egui::Ui, state: &mut GrowthViewState) -> Optio
                         for od in sum.owner_diffs.iter().take(40) {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(&od.owner).color(TEXT_PRIMARY));
+                                if let Some(layer) = od.layer {
+                                    ui.label(
+                                        RichText::new(layer.label_fr()).small().color(TEXT_MUTED),
+                                    );
+                                }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let col = if od.delta_allocated > 0 {
                                         DANGER_RED

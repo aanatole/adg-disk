@@ -2,6 +2,7 @@
 
 pub mod attribution;
 pub mod cleanup;
+pub mod command;
 pub mod detectors;
 pub mod live_io;
 pub mod markers;
@@ -14,9 +15,10 @@ pub use cleanup::{
     ExecutionResult, SafetyLevel, execute_action, is_process_running, is_protected_path,
     list_catalog, move_to_xdg_trash, simulate_action,
 };
+pub use command::{CommandError, CommandOutput, CommandRunner, SystemCommandRunner};
 pub use detectors::{
-    CommandOutput, CommandRunner, DetectorContext, SourceCategory, SourceDetailItem,
-    SourceDetector, SourceFinding, SystemCommandRunner, run_all_detectors,
+    DetectorContext, SourceCategory, SourceDetailItem, SourceDetector, SourceFinding,
+    run_all_detectors,
 };
 pub use live_io::{
     CgroupIoRate, LiveIoMonitor, LiveIoSnapshot, ProcIoRate, normalize_cgroup_app_name,

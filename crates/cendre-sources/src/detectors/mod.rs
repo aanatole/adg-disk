@@ -9,11 +9,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use cendre_core::{Confidence, NodeId, ScanTree};
 use serde::{Deserialize, Serialize};
 
+use crate::command::{CommandError, CommandOutput, CommandRunner};
 use crate::pacman::PacmanDb;
 
 /// Catégorie d'une source détectée.
@@ -69,72 +69,6 @@ pub struct SourceFinding {
     pub notes: Option<String>,
 }
 
-/// Sortie d'une commande externe (abstraite pour les tests unitaires).
-#[derive(Debug, Clone, Default)]
-pub struct CommandOutput {
-    pub status_code: i32,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-impl CommandOutput {
-    pub fn success(&self) -> bool {
-        self.status_code == 0
-    }
-}
-
-/// Exécuteur de commandes externes injectable pour les tests.
-pub trait CommandRunner: Send + Sync {
-    fn run(&self, program: &str, args: &[&str]) -> Option<CommandOutput>;
-}
-
-/// Implémentation système réelle via `std::process::Command` avec délai maximal de 5 s.
-#[derive(Debug, Default)]
-pub struct SystemCommandRunner;
-
-impl CommandRunner for SystemCommandRunner {
-    fn run(&self, program: &str, args: &[&str]) -> Option<CommandOutput> {
-        use std::io::Read;
-        use std::process::Stdio;
-        use std::time::{Duration, Instant};
-
-        let mut child = Command::new(program)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .ok()?;
-
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let status = loop {
-            match child.try_wait().ok()? {
-                Some(s) => break s,
-                None if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-                None => std::thread::sleep(Duration::from_millis(25)),
-            }
-        };
-
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        if let Some(mut out) = child.stdout.take() {
-            let _ = out.read_to_string(&mut stdout);
-        }
-        if let Some(mut err) = child.stderr.take() {
-            let _ = err.read_to_string(&mut stderr);
-        }
-
-        Some(CommandOutput {
-            status_code: status.code().unwrap_or(-1),
-            stdout,
-            stderr,
-        })
-    }
-}
-
 /// Contexte d'exécution partagé entre les détecteurs.
 pub struct DetectorContext<'a> {
     pub root: PathBuf,
@@ -163,6 +97,20 @@ impl<'a> DetectorContext<'a> {
             tree,
             runner,
             include_open_deleted: true,
+        }
+    }
+
+    /// Exécute une commande de mesure. L'erreur, lisible, est destinée aux notes de la source ;
+    /// elle est absente si l'outil n'est simplement pas installé.
+    pub fn query(&self, program: &str, args: &[&str]) -> Result<CommandOutput, Option<String>> {
+        match self.runner.run(program, args) {
+            Ok(out) if out.success() => Ok(out),
+            Ok(out) => Err(Some(format!(
+                "{program} a échoué (code {})",
+                out.status_code
+            ))),
+            Err(CommandError::NotFound) => Err(None),
+            Err(err) => Err(Some(format!("{program} : {err}"))),
         }
     }
 

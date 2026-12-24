@@ -146,21 +146,45 @@ pub fn is_process_running(names: &[&str]) -> bool {
     false
 }
 
+/// Programme dont les données ne doivent pas être supprimées pendant qu'il tourne.
+struct RunningApp {
+    label: &'static str,
+    /// Noms exacts de ses répertoires de cache ou de configuration.
+    dirs: &'static [&'static str],
+    processes: &'static [&'static str],
+}
+
+const GUARDED_APPS: &[RunningApp] = &[
+    RunningApp {
+        label: "Firefox",
+        dirs: &["mozilla", ".mozilla", "firefox"],
+        processes: &["firefox", "firefox-esr", "firefox-bin"],
+    },
+    RunningApp {
+        label: "Chromium/Chrome",
+        dirs: &["chromium", "google-chrome"],
+        processes: &["chromium", "chrome", "google-chrome"],
+    },
+    RunningApp {
+        label: "VS Code/Codium",
+        dirs: &["Code", "Code - OSS", "VSCodium", ".vscode", ".vscode-oss"],
+        processes: &["code", "code-oss", "codium"],
+    },
+];
+
 /// Avertit si le programme propriétaire de `path` est en cours d'exécution.
 pub(super) fn active_warning_for_path(path: &Path) -> Option<String> {
-    let s = path.to_string_lossy().to_lowercase();
-    if s.contains("mozilla") || s.contains("firefox") {
-        if is_process_running(&["firefox", "firefox-esr", "firefox-bin"]) {
-            return Some("Attention : Firefox est actuellement ouvert.".into());
-        }
-    } else if (s.contains("chromium") || s.contains("chrome"))
-        && is_process_running(&["chromium", "chrome", "google-chrome"])
-    {
-        return Some("Attention : Chromium/Chrome est actuellement ouvert.".into());
-    } else if s.contains("code") && is_process_running(&["code", "codium"]) {
-        return Some("Attention : VS Code/Codium est actuellement ouvert.".into());
-    }
-    None
+    guarded_app(path)
+        .filter(|app| is_process_running(app.processes))
+        .map(|app| format!("Attention : {} est actuellement ouvert.", app.label))
+}
+
+/// Compare des composants entiers : `~/code/projet` n'appartient pas à VS Code.
+fn guarded_app(path: &Path) -> Option<&'static RunningApp> {
+    GUARDED_APPS.iter().find(|app| {
+        path.components()
+            .any(|part| app.dirs.iter().any(|dir| part.as_os_str() == *dir))
+    })
 }
 
 #[cfg(test)]
@@ -268,5 +292,14 @@ mod tests {
 
         assert!(is_protected_path(Path::new("/srv/http"), &db));
         assert!(!is_protected_path(Path::new("/srv/media"), &db));
+    }
+
+    #[test]
+    fn running_apps_are_matched_by_whole_component() {
+        let label = |p: &str| guarded_app(Path::new(p)).map(|app| app.label);
+        assert_eq!(label("/home/a/.cache/mozilla/firefox"), Some("Firefox"));
+        assert_eq!(label("/home/a/.config/Code/Cache"), Some("VS Code/Codium"));
+        assert_eq!(label("/home/a/code/target"), None);
+        assert_eq!(label("/home/a/chrome-extension"), None);
     }
 }
