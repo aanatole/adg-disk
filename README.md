@@ -95,7 +95,7 @@ cargo build --release --locked --workspace
 | **Scanner parallèle `statx`** | `openat` + `RawDir` (`getdents64`) + `statx` sur `crossbeam-deque` — pas de `PathBuf` par fichier, déduplication des liens durs (`stx_nlink > 1`), repli `jwalk`, option `--features io-uring`. |
 | **Pièges Linux gérés** | Respecte `/proc/self/mountinfo` (sous-volumes **btrfs** inclus), distingue **alloué** (`st_blocks × 512`) et **apparent** (images `qcow2`), détecte les **fichiers supprimés encore ouverts** (`/proc/*/fd`). |
 | **15+ détecteurs Arch** | `*/target/` Cargo, `~/.cargo`/`~/.rustup`, `/var/cache/pacman/pkg`, builds AUR (`paru`/`yay`), paquets orphelins, `journald`, `coredump` par binaire, navigateurs, Flatpak OSTree, Docker (socket), Podman, snapshots btrfs (`qgroups` exclusifs), VM `qcow2`, corbeille, `npm`/`pip`/`uv`/`sccache`/`blender`/`godot`. |
-| **Instantanés & Croissance** | Rechargement instantané en **< 300 ms** au lancement (`postcard` + `zstd`), puis historique transactionnel `redb` pour voir **ce qui a grossi** entre deux scans. |
+| **Instantanés & Croissance** | Rechargement instantané en **< 300 ms** au lancement (`postcard` + `zstd`), puis historique transactionnel `redb` pour voir **ce qui a grossi** entre deux scans, avec rétention automatique sur un an. |
 | **Nettoyage sûr** | Simulation à blanc par défaut, exécution de la commande exacte affichée, blocage des fichiers système et des paquets pacman, corbeille FreeDesktop par défaut et journal d'audit. |
 | **Surveillance en direct** | Débits `cgroups v2` (`io.stat`), `/proc/<pid>/io` et démon `fanotify` optionnel pour attraper les processus qui écrivent *maintenant*. |
 
@@ -156,6 +156,7 @@ flowchart LR
 cendre scan /
 cendre scan / --save                 # Sauvegarde l'instantané zstd + l'historique redb
 cendre scan /usr --json-ncdu         # Export JSON interopérable ncdu v1
+cendre scan ~ --json --exclude ~/.cache   # Totaux et classement en JSON, sans un dossier
 
 # Tableau de bord des sources Arch détectées
 cendre sources /
@@ -181,6 +182,8 @@ cendre clean paccache_keep2 --keep 3 # Versions conservées par paquet (2 par d�
 cendre clean move_to_trash --path ~/.cache/exemple --execute
 ```
 
+`sources`, `programs`, `growth` et `open-deleted` acceptent aussi `--json`. Codes de sortie : `0` succès, `1` erreur, nettoyage en échec ou données absentes (pas d'historique, pas de cache), `2` arguments invalides.
+
 ---
 
 ## 🖥️ Interface graphique (`cendre-gui`)
@@ -202,7 +205,7 @@ cendre-gui [CHEMIN]
 ## 🛡️ Nettoyage sûr & Services
 
 - **Protection stricte** : refus de `/`, `/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, des snapshots btrfs, du dossier personnel entier, de ses secrets (`~/.ssh`, `~/.gnupg`, `~/.password-store`, trousseaux), de tout fichier d'un paquet pacman, et de tout répertoire qui contient l'un d'eux.
-- **Simulation fidèle** : la commande affichée est celle qui est exécutée. Une suite de commandes s'arrête au premier échec, et l'espace libéré est mesuré avant et après.
+- **Simulation fidèle** : la commande affichée est celle qui est exécutée. Une suite de commandes s'arrête au premier échec, et l'espace libéré est mesuré avant et après, ou lu dans la sortie de l'outil (Docker, Podman). Sans mesure fiable, Cendre affiche « inconnu » plutôt qu'une estimation.
 - **Vérification des processus actifs** : bloque le nettoyage d'un cache navigateur/IDE tant que le programme tourne.
 - **Réversible par défaut** : les suppressions utilisateur passent par la corbeille FreeDesktop, celle du dossier personnel (`~/.local/share/Trash`) ou celle du volume (`.Trash-$UID`). L'espace n'est récupéré qu'au vidage. `trash_empty` ne vide que la corbeille personnelle.
 - **Paquets orphelins** : même définition que `pacman -Qdtq` ; une dépendance optionnelle d'un paquet installé n'est pas orpheline.

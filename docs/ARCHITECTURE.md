@@ -83,11 +83,39 @@ Le module `cendre-sources::cleanup` est découpé par responsabilité :
 - Garde `is_protected_path` refusant tout chemin relatif ou contenant `.` / `..`, sans jamais canonicaliser le dernier composant (un lien symbolique vers un projet n'expose jamais sa cible). Les zones protégées (`/usr`, `/etc`, `/opt`, `/boot`, `/root`, `/var/lib`, `/.snapshots`, `/timeshift-btrfs`, dossier personnel et ses secrets, `/home` d'autrui, fichiers d'un paquet pacman) sont comparées dans les deux sens : un chemin à l'intérieur d'une zone est refusé, un ancêtre qui la contient aussi. La garde ne s'applique qu'aux actions qui reçoivent un chemin.
 - Un seul processus `cendre-helper` configuré par `/etc/cendre/helper.conf` (`CENDRE_FANOTIFY=1`), écrivant son état dans `/var/lib/cendre/`. `pacman-db.zst` est public ; `observed.zst` et `actions.log` sont réservés à root (`0600`). `GetObservedCreators` filtre les créateurs selon l'UID donné par le bus : l'appelant voit ses fichiers et ceux de root hors de `/home`. Un auteur non identifié (`UNKNOWN_UID`) n'est montré qu'à root.
 - Secours `pkexec` limité au binaire installé `/usr/lib/cendre/cendre-helper`, jamais à un binaire voisin de l'appelant. Note : le durcissement systemd et les actions privilèges restent à valider sur une VM Arch réelle.
-- Vérification préalable qu'aucun processus cible (Firefox, Chromium, VS Code…) ne tourne avant de toucher son cache.
+- Vérification préalable qu'aucun processus cible (Firefox, Chromium, VS Code…) ne tourne avant de toucher son cache, reconnu par un nom de répertoire entier.
 - Corbeille FreeDesktop par défaut : renommage dans la corbeille personnelle, sinon dans celle du volume (`$top/.Trash/$uid` ou `$top/.Trash-$uid`), sinon copie. Le nom est réservé par création exclusive du `.trashinfo` ; la copie conserve liens symboliques, droits et dates, et refuse fichiers spéciaux et montages imbriqués. Un échec laisse la source intacte.
 - Journal d'audit JSONL dans `~/.local/state/cendre/actions.log`, et `/var/lib/cendre/actions.log` pour le helper. Échecs compris. Un journal inaccessible est signalé par `ExecutionResult::audit_warning` sans masquer le résultat.
 - Orphelins calculés comme `pacman -Qdtq` : installés comme dépendance et requis par aucun paquet, `optdepends` et `provides` compris.
 - Dans la GUI, les marques de l'arborescence sont des chemins (`marks.rs`), car un `NodeId` ne vaut que pour un scan. `cleanup_modal.rs` simule, confirme et exécute un lot de demandes, et garde affichées celles qui ont échoué.
+
+## Mesure des gains
+
+`estimated_bytes` et `bytes_freed` valent `None` (« inconnu ») quand aucune mesure n'est fiable. Aucune fraction forfaitaire n'est appliquée.
+
+| Action | Avant exécution | Après exécution |
+| --- | --- | --- |
+| `paccache_keep2` | Taille des fichiers listés par `paccache -dvv`, sans doublon entre les deux passes | Cache mesuré avant et après |
+| `journal_vacuum` | Taille au-delà de 500 Mio | Répertoire mesuré avant et après |
+| `coredump_clean` | Fichiers de plus de 7 jours | Répertoire mesuré avant et après |
+| `pacman_orphans_remove` | Taille installée | Taille installée |
+| `docker_prune`, `podman_prune` | Inconnu | Ligne `Total reclaimed space` |
+| `flatpak_unused`, `snapper_delete_old` | Inconnu | Inconnu |
+| `cargo_gc`, cache `yay` | Inconnu | Répertoire mesuré avant et après |
+| Mise à la corbeille | Taille récupérable au vidage | 0 |
+
+Une mesure dont une partie est illisible est aussi « inconnue ».
+
+## Commandes externes
+
+`cendre-sources::command` exécute les commandes de mesure en locale `C`, lit stdout et stderr pendant l'exécution et distingue outil absent, échec et délai dépassé (5 s, 30 s pour `paccache`). Un échec apparaît dans les notes de la source concernée ; un outil absent est ignoré.
+
+## Historique (`redb`)
+
+- Propriétaires indexés par `(scan, couche, nom)` dans `owner_history_v2`. La table `owner_history` des versions 0.1 est migrée à la première ouverture ; faute de couche connue, ses scans sont comparés par nom.
+- Les codes de couche (`layer_code`) sont stables et ne doivent jamais être réattribués.
+- Rétention par racine, appliquée à chaque enregistrement : les 5 derniers scans, puis un par jour sur une semaine, un par semaine sur huit et un par mois sur un an.
+- La base est compactée quand elle dépasse 16 Mio et que plus de la moitié est vide.
 
 ## Formats persistants
 

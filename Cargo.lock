@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-cli"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cendre-core",
@@ -358,6 +358,7 @@ dependencies = [
  "chrono",
  "clap",
  "libc",
+ "serde",
  "serde_json",
  "tracing",
  "tracing-subscriber",
@@ -365,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-core"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -381,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-gui"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "cendre-core",
  "cendre-helper",
@@ -397,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-helper"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cendre-core",
@@ -417,7 +418,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-index"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cendre-core",
@@ -433,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "cendre-sources"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cendre-core",
