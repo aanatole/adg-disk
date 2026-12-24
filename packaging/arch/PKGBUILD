@@ -1,6 +1,6 @@
 # Maintainer: hdg-zero
 pkgname=hdg-disk
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Analyseur de stockage natif pour Arch Linux avec attribution par programme et nettoyage sûr"
 arch=('x86_64')

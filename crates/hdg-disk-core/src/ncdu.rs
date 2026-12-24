@@ -67,7 +67,7 @@ pub fn import_ncdu_json(json_str: &str) -> Result<ScanTree> {
     let timestamp = arr[2]
         .get("timestamp")
         .and_then(|v| v.as_i64())
-        .unwrap_or_else(|| chrono::Utc::now().timestamp());
+        .unwrap_or_else(|| jiff::Timestamp::now().as_second());
 
     let root_entry = &arr[3];
     let root_name = match root_entry {

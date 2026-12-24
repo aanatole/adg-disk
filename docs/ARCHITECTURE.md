@@ -122,6 +122,20 @@ Une mesure dont une partie est illisible est aussi « inconnue ».
 
 Chaque fichier `zstd` commence par la version de son propre format (`hdg-disk-index/src/snapshot.rs`). Changer une structure impose d'incrémenter sa version : le fichier ancien est alors ignoré et recalculé.
 
+## Intégration et livraison
+
+| Workflow | Déclencheur | Rôle |
+| --- | --- | --- |
+| `ci.yml` | PR et fusion, hors documentation seule | Versions, format, Clippy, tests, `io_uring` |
+| `audit.yml` | Dépendances modifiées, chaque semaine | `cargo-deny` selon `deny.toml` |
+| `package.yml` | Empaquetage modifié, appelé par la release | `scripts/package.sh` : paquet Arch et archive portable |
+| `release.yml` | Tag `v*` | Contrôle du tag, paquets, empreintes, attestation, publication |
+| `site.yml` | `site/` modifié sur `main` | Publication sur GitHub Pages |
+
+Les actions sont épinglées par SHA et chaque workflow n'a que les droits de lecture, sauf la publication. Seule la branche `main` écrit le cache Cargo.
+
+Le site est statique, sans dépendance ni étape de construction : contenu dans `site/data.js`, comportement dans `site/app.js`. Il est à mettre à jour avec les commandes et l'architecture qu'il décrit.
+
 ## Risques et parades
 
 | Risque | Parade implémentée |

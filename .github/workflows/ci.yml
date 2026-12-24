@@ -1,112 +1,54 @@
 name: CI
 
+# Une vérification par PR, une par fusion (elle alimente le cache). La documentation seule n'en lance aucune.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'site/**']
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'site/**']
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
 
 jobs:
   check:
     name: Format, Clippy & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Vérifier la cohérence des versions
+        run: scripts/check-version.sh
 
       - name: Installer la chaîne Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Vérifier le formatage
         run: cargo fmt --all -- --check
 
       - name: Vérifier Clippy (-D warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Exécuter les tests du workspace
         run: cargo test --workspace --locked
 
       - name: Vérifier la compilation io_uring
-        run: cargo check -p hdg-disk-core --features io-uring
-
-  package-tarball:
-    name: Archive portable Linux x86_64
-    needs: check
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Installer la chaîne Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Compiler les binaires release
-        run: cargo build --release --locked --workspace
-
-      - name: Assembler l'archive téléchargeable
-        run: |
-          mkdir -p dist/hdg-disk-linux-x86_64/bin dist/hdg-disk-linux-x86_64/packaging
-          cp target/release/hdg-disk target/release/hdg-disk-gui target/release/hdg-disk-helper dist/hdg-disk-linux-x86_64/bin/
-          strip dist/hdg-disk-linux-x86_64/bin/*
-          cp -r packaging/arch dist/hdg-disk-linux-x86_64/packaging/
-          cp scripts/install.sh dist/hdg-disk-linux-x86_64/install.sh
-          chmod +x dist/hdg-disk-linux-x86_64/install.sh
-          cp README.md dist/hdg-disk-linux-x86_64/
-          tar -C dist -czf dist/hdg-disk-linux-x86_64.tar.gz hdg-disk-linux-x86_64
-          (cd dist && sha256sum hdg-disk-linux-x86_64.tar.gz > SHA256SUMS-tarball.txt)
-          rm -rf dist/hdg-disk-linux-x86_64
-
-      - name: Publier l'archive portable
-        uses: actions/upload-artifact@v4
-        with:
-          name: hdg-disk-linux-x86_64-tarball
-          path: |
-            dist/hdg-disk-linux-x86_64.tar.gz
-            dist/SHA256SUMS-tarball.txt
-          retention-days: 30
-
-  package-arch:
-    name: Paquet Arch Linux (.pkg.tar.zst)
-    needs: check
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Construire le paquet Arch via makepkg
-        run: |
-          PKGVER=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
-          mkdir -p dist build_ctx
-          git archive --format=tar.gz --prefix="hdg-disk-${PKGVER}/" HEAD -o "build_ctx/hdg-disk-${PKGVER}.tar.gz"
-          cp packaging/arch/PKGBUILD build_ctx/PKGBUILD
-          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" build_ctx/PKGBUILD
-          docker run --rm \
-            -v "$PWD/build_ctx:/build" \
-            -v "$PWD/dist:/out" \
-            archlinux:base-devel \
-            bash -euo pipefail -c '
-              pacman -Syu --noconfirm rust git polkit dbus systemd pacman-contrib
-              useradd -m builder
-              chown -R builder:builder /build
-              su - builder -c "cd /build && makepkg --noconfirm"
-              cp /build/hdg-disk-*.pkg.tar.zst /out/
-              (cd /out && sha256sum hdg-disk-*.pkg.tar.zst > SHA256SUMS-arch.txt)
-            '
-
-      - name: Publier le paquet Arch (.pkg.tar.zst)
-        uses: actions/upload-artifact@v4
-        with:
-          name: hdg-disk-archlinux-pkg
-          path: |
-            dist/hdg-disk-*.pkg.tar.zst
-            dist/SHA256SUMS-arch.txt
-          retention-days: 30
+        run: cargo check -p hdg-disk-core --features io-uring --locked

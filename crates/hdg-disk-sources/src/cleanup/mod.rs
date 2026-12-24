@@ -98,7 +98,7 @@ pub fn execute_action(
         Err(err) => (false, None, format!("{err:#}")),
     };
     let logged = log.append(&ActionLogEntry {
-        timestamp: chrono::Utc::now().to_rfc3339(),
+        timestamp: jiff::Timestamp::now().to_string(),
         action_id: spec.id_str.clone(),
         command: command.clone(),
         dry_run: false,

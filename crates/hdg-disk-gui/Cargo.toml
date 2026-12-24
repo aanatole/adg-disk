@@ -3,6 +3,8 @@ name = "hdg-disk-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+publish = false
 description = "Interface graphique egui/eframe pour l'analyseur de stockage hdg-disk"
 
 [[bin]]
@@ -14,7 +16,7 @@ hdg-disk-core = { path = "../hdg-disk-core" }
 hdg-disk-helper = { path = "../hdg-disk-helper" }
 hdg-disk-index = { path = "../hdg-disk-index" }
 hdg-disk-sources = { path = "../hdg-disk-sources" }
-chrono.workspace = true
+jiff.workspace = true
 eframe.workspace = true
 egui.workspace = true
 tracing.workspace = true
