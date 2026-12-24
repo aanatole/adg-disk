@@ -34,20 +34,20 @@ jobs:
           TAG="${{ inputs.tag || github.ref_name }}"
           cargo test --workspace --locked
           cargo build --release --locked --workspace
-          mkdir -p "dist/cendre-${TAG}-x86_64-linux/bin" "dist/cendre-${TAG}-x86_64-linux/packaging"
-          cp target/release/cendre target/release/cendre-gui target/release/cendre-helper "dist/cendre-${TAG}-x86_64-linux/bin/"
-          strip "dist/cendre-${TAG}-x86_64-linux/bin/"*
-          cp -r packaging/arch "dist/cendre-${TAG}-x86_64-linux/packaging/"
-          cp scripts/install.sh "dist/cendre-${TAG}-x86_64-linux/install.sh"
-          chmod +x "dist/cendre-${TAG}-x86_64-linux/install.sh"
-          cp README.md "dist/cendre-${TAG}-x86_64-linux/"
-          tar -C dist -czf "dist/cendre-${TAG}-x86_64-linux.tar.gz" "cendre-${TAG}-x86_64-linux"
-          rm -rf "dist/cendre-${TAG}-x86_64-linux"
+          mkdir -p "dist/hdg-disk-${TAG}-x86_64-linux/bin" "dist/hdg-disk-${TAG}-x86_64-linux/packaging"
+          cp target/release/hdg-disk target/release/hdg-disk-gui target/release/hdg-disk-helper "dist/hdg-disk-${TAG}-x86_64-linux/bin/"
+          strip "dist/hdg-disk-${TAG}-x86_64-linux/bin/"*
+          cp -r packaging/arch "dist/hdg-disk-${TAG}-x86_64-linux/packaging/"
+          cp scripts/install.sh "dist/hdg-disk-${TAG}-x86_64-linux/install.sh"
+          chmod +x "dist/hdg-disk-${TAG}-x86_64-linux/install.sh"
+          cp README.md "dist/hdg-disk-${TAG}-x86_64-linux/"
+          tar -C dist -czf "dist/hdg-disk-${TAG}-x86_64-linux.tar.gz" "hdg-disk-${TAG}-x86_64-linux"
+          rm -rf "dist/hdg-disk-${TAG}-x86_64-linux"
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-tarball
-          path: dist/cendre-*-x86_64-linux.tar.gz
+          path: dist/hdg-disk-*-x86_64-linux.tar.gz
 
   build-arch:
     name: Build paquet Arch Linux (.pkg.tar.zst)
@@ -60,7 +60,7 @@ jobs:
           TAG="${{ inputs.tag || github.ref_name }}"
           PKGVER="${TAG#v}"
           mkdir -p dist build_ctx
-          git archive --format=tar.gz --prefix="Cendre-${PKGVER}/" HEAD -o "build_ctx/cendre-${PKGVER}.tar.gz"
+          git archive --format=tar.gz --prefix="hdg-disk-${PKGVER}/" HEAD -o "build_ctx/hdg-disk-${PKGVER}.tar.gz"
           cp packaging/arch/PKGBUILD build_ctx/PKGBUILD
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" build_ctx/PKGBUILD
           docker run --rm \
@@ -72,13 +72,13 @@ jobs:
               useradd -m builder
               chown -R builder:builder /build
               su - builder -c "cd /build && makepkg --noconfirm"
-              cp /build/cendre-*.pkg.tar.zst /out/
+              cp /build/hdg-disk-*.pkg.tar.zst /out/
             '
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-arch
-          path: dist/cendre-*.pkg.tar.zst
+          path: dist/hdg-disk-*.pkg.tar.zst
 
   publish:
     name: Publier la GitHub Release
@@ -93,7 +93,7 @@ jobs:
       - name: Générer les empreintes SHA256
         run: |
           cd artifacts
-          sha256sum cendre-* > SHA256SUMS.txt
+          sha256sum hdg-disk-* > SHA256SUMS.txt
 
       - name: Créer la GitHub Release
         uses: softprops/action-gh-release@v2
@@ -101,5 +101,5 @@ jobs:
           tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           files: |
-            artifacts/cendre-*
+            artifacts/hdg-disk-*
             artifacts/SHA256SUMS.txt

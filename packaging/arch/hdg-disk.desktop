@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=hdg-disk
+GenericName=Analyseur de stockage Arch
+Comment=Analyseur de stockage avec attribution par programme et nettoyage sûr
+Exec=hdg-disk-gui
+Icon=hdg-disk
+Terminal=false
+StartupWMClass=hdg-disk
+Categories=System;Utility;Filesystem;
+Keywords=disk;storage;arch;pacman;cleanup;

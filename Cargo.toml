@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/cendre-core",
-    "crates/cendre-sources",
-    "crates/cendre-index",
-    "crates/cendre-helper",
-    "crates/cendre-cli",
-    "crates/cendre-gui",
+    "crates/hdg-disk-core",
+    "crates/hdg-disk-sources",
+    "crates/hdg-disk-index",
+    "crates/hdg-disk-helper",
+    "crates/hdg-disk-cli",
+    "crates/hdg-disk-gui",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
